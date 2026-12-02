@@ -1,0 +1,22 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "tb"
+version = "0.1.0"
+description = "Risk-first automated forex trading bot (MetaTrader 5)"
+requires-python = ">=3.10"
+dependencies = ["pandas>=2.0", "numpy>=1.24"]
+
+[project.optional-dependencies]
+# The MetaTrader5 package only installs on Windows.
+mt5 = ["MetaTrader5>=5.0.45; platform_system == 'Windows'"]
+dev = ["pytest>=7"]
+
+[tool.setuptools.packages.find]
+include = ["tb*"]
+
+[tool.pytest.ini_options]
+pythonpath = ["."]
+testpaths = ["tests"]

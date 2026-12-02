@@ -1,0 +1,37 @@
+# Copy to config.toml and edit. config.toml is git-ignored.
+# Broker credentials are NOT stored here: set MT5_LOGIN, MT5_PASSWORD,
+# MT5_SERVER (and optionally MT5_PATH) as environment variables.
+
+[bot]
+symbols = ["EURUSD", "USDJPY", "AUDUSD"]
+timeframe = "H4"              # M15, M30, H1, H4, D1
+magic = 26120201              # tags this bot's orders so it ignores other trades
+poll_seconds = 30
+max_spread_atr = 0.15         # skip entry if spread > 15% of ATR
+dry_run = true                # true = log decisions, send no orders
+allow_live = false            # false = refuse to run on a real-money account
+flatten_on_halt = true        # close everything when max drawdown is hit
+max_consecutive_errors = 5    # halt the bot after this many failed cycles
+
+[strategy]                    # trend-following breakout
+ema_period = 200              # trend filter
+breakout_period = 20          # Donchian breakout lookback
+atr_period = 14
+stop_atr = 2.0                # initial stop distance in ATRs
+trail_atr = 3.0               # trailing stop distance in ATRs
+take_profit_r = 0.0           # 0 = no fixed target, rely on the trailing stop
+allow_short = true
+
+[risk]
+risk_per_trade = 0.005        # 0.5% of equity risked per trade
+max_open_risk = 0.03          # total risk across open trades
+max_positions = 3
+max_currency_exposure = 2     # net same-direction positions per currency
+daily_loss_limit = 0.02       # no new trades for the day after -2%
+max_drawdown = 0.10           # halt (sticky) after -10% from peak equity
+
+[backtest]
+initial_equity = 10000.0
+spread = 0.00012              # price units (1.2 pips on EURUSD)
+slippage = 0.00002
+commission_per_lot = 0.0      # round-turn, account currency

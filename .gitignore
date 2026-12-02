@@ -1,0 +1,16 @@
+__pycache__/
+*.pyc
+.pytest_cache/
+*.egg-info/
+.venv/
+venv/
+
+# Secrets and local config: never commit these
+.env
+config.toml
+
+# Runtime output
+data/
+logs/
+state.json
+KILL
