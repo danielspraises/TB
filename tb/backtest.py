@@ -147,7 +147,7 @@ def run_backtest(
                 entry = o[i] + (sp + sl if sig.side is Side.LONG else -sl)
                 valid_stop = (sig.stop < entry) if sig.side is Side.LONG else (sig.stop > entry)
                 if valid_stop:
-                    volume = rm.size(spec, balance, entry, sig.stop)
+                    volume = rm.size(spec, balance, entry, sig.stop, sig.risk_multiplier)
                     ok, _ = rm.can_open(spec, sig.side, volume, entry, sig.stop, balance, [], specs)
                     if ok:
                         pos = _Open(sig.side, volume, entry, sig.stop, sig.take_profit, idx[i],

@@ -85,13 +85,24 @@ class RiskManager:
         self.halt_reason = data.get("halt_reason", "")
 
     # ---- sizing ----------------------------------------------------------
-    def size(self, spec: SymbolSpec, equity: float, entry: float, stop: float) -> float:
+    def size(
+        self,
+        spec: SymbolSpec,
+        equity: float,
+        entry: float,
+        stop: float,
+        risk_multiplier: float = 1.0,
+    ) -> float:
         """Lots to risk `risk_per_trade` of equity. Returns 0.0 if the trade
-        cannot be sized within the risk budget (never rounds up)."""
+        cannot be sized within the risk budget (never rounds up).
+
+        risk_multiplier (auto mode) can only reduce risk: it is clamped to 1.0.
+        """
         per_lot = loss_at_stop(spec, 1.0, entry, stop)
         if per_lot <= 0 or equity <= 0:
             return 0.0
-        raw = equity * self.cfg.risk_per_trade / per_lot
+        multiplier = max(0.0, min(1.0, risk_multiplier))
+        raw = equity * self.cfg.risk_per_trade * multiplier / per_lot
         steps = math.floor(raw / spec.volume_step + 1e-9)
         volume = min(steps * spec.volume_step, spec.volume_max)
         if volume < spec.volume_min - 1e-12:

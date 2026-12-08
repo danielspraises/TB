@@ -14,9 +14,8 @@ from pathlib import Path
 from tb.alerts import telegram_alert
 from tb.bot import Bot
 from tb.broker.mt5 import MT5Broker
-from tb.config import load_settings
+from tb.config import ConfigError, load_settings
 from tb.risk import RiskManager
-from tb.strategy import TrendBreakout
 
 
 def setup_logging() -> None:
@@ -33,13 +32,17 @@ def main() -> None:
     if not Path("config.toml").exists():
         sys.exit("config.toml not found: copy config.example.toml and edit it.")
     setup_logging()
-    st = load_settings("config.toml")
+    try:
+        st = load_settings("config.toml")
+    except ConfigError as exc:
+        sys.exit(f"Settings problem: {exc}")
 
     broker = MT5Broker(magic=st.magic, allow_live=st.allow_live)
     broker.connect()
     try:
         risk = RiskManager(st.risk, broker.account().equity)
-        bot = Bot(broker, TrendBreakout(st.strategy), risk, st.bot, alert=telegram_alert())
+        logging.getLogger("tb").info("Mode: %s | dry_run: %s", st.mode, st.bot.dry_run)
+        bot = Bot(broker, st.build_strategy(), risk, st.bot, alert=telegram_alert())
         bot.run_forever()
     finally:
         broker.shutdown()

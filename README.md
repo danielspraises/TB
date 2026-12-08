@@ -10,6 +10,8 @@ nothing here has been proven profitable on real data yet.
 ```
 tb/
   strategy.py     trend breakout signals + ATR trailing stop (pure, no broker calls)
+  regime.py       auto mode: trending / transition / ranging / volatile detection
+  wizard.py       plain-language setup questions -> config.toml
   risk.py         position sizing, daily loss / drawdown / exposure limits (sticky halt)
   backtest.py     bar-by-bar simulator: next-bar fills, spread, slippage, gap-aware stops
   bot.py          live loop: one decision per closed bar, state persistence, kill switch
@@ -17,8 +19,10 @@ tb/
     base.py       Broker interface
     mt5.py        MetaTrader 5 adapter (Windows, NOT yet tested on a live terminal)
     mock.py       in-memory broker for tests
-scripts/          run_backtest.py, export_mt5_history.py, run_bot.py
-tests/            23 tests: sizing, limits, no-lookahead, stop fills, bot loop
+scripts/          setup_wizard.py, run_backtest.py, export_mt5_history.py, run_bot.py
+setup.bat         Windows one-click install + wizard (not yet tested on Windows)
+start_bot.bat     Windows one-click start (not yet tested on Windows)
+tests/            34 tests: sizing, limits, no-lookahead, ADX vs reference, auto mode, wizard, bot loop
 docs/DEPLOYMENT.md
 ```
 
@@ -32,6 +36,16 @@ docs/DEPLOYMENT.md
   peak equity halts the bot and flattens (stays halted across restarts until a
   human resets it).
 - A trade that cannot be sized within the risk budget is skipped, never rounded up.
+
+## Auto and manual mode
+
+`mode = "auto"` (default) adds a market-regime filter (ADX trend strength and a
+volatility check): it skips ranging markets and halves risk in unclear or
+volatile ones. It can only lower risk, never exceed `risk_per_trade`.
+`mode = "manual"` uses your exact settings. Risk limits apply in both.
+Non-programmers: start with [docs/GETTING_STARTED.md](docs/GETTING_STARTED.md)
+(`setup.bat` runs a question-and-answer wizard that writes the settings file).
+`run_backtest.py --compare` shows both modes side by side on your own data.
 
 ## Quick start (any OS: tests and backtests)
 
@@ -64,6 +78,8 @@ backtest before any real money, and smallest size when you do go live.
   held for days pay swap; model it before going live.
 - `fx_spec` assumes a USD account; JPY pair tick value is approximate. Live
   sizing reads the true contract spec from the broker.
+- The `.bat` launchers are untested on Windows (they are a few lines; report any error).
+- Auto mode is a filter, not a predictor: ADX lags, so it can miss the start of a trend.
 - One strategy, no news filter, no portfolio optimisation. Single-symbol backtests only.
 - Candle times are broker server time, so the "daily" loss limit rolls over at
   server midnight, not UTC.

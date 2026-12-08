@@ -60,6 +60,8 @@ class Signal:
     atr: float
     take_profit: Optional[float] = None
     reason: str = ""
+    risk_multiplier: float = 1.0  # auto mode scales risk down; never above 1.0
+    regime: str = ""
 
 
 @dataclass

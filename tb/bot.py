@@ -121,6 +121,9 @@ class Bot:
 
         signal = self.strategy.signal_at(prep, j)
         self.last_bar[symbol] = bar_time
+        regime = self.strategy.regime_at(prep, j)
+        if regime is not None:
+            log.info("%s market regime: %s", symbol, regime.value)
         if signal is None:
             return
 
@@ -131,7 +134,7 @@ class Bot:
 
         spec = self.specs[symbol]
         entry = tick.ask if signal.side.sign > 0 else tick.bid
-        volume = self.risk.size(spec, equity, entry, signal.stop)
+        volume = self.risk.size(spec, equity, entry, signal.stop, signal.risk_multiplier)
         ok, reason = self.risk.can_open(
             spec, signal.side, volume, entry, signal.stop, equity, positions, self.specs
         )
