@@ -17,6 +17,9 @@ dev = ["pytest>=7"]
 [tool.setuptools.packages.find]
 include = ["tb*"]
 
+[tool.setuptools.package-data]
+"tb.dashboard" = ["index.html"]
+
 [tool.pytest.ini_options]
 pythonpath = ["."]
 testpaths = ["tests"]

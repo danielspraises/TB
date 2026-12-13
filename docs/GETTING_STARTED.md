@@ -34,17 +34,54 @@ trusting either.
 3. Download this project (green Code button > Download ZIP, or `git clone`).
 4. Double-click **`setup.bat`**. It installs everything and asks you a few
    questions (mode, pairs, risk level). Accept the suggestions if unsure.
-5. Double-click **`start_bot.bat`**. It starts in *practice mode*: it writes
-   what it would trade to `logs\bot.log` but sends no orders.
-6. Read the log for a week. When it behaves sensibly, run `setup.bat` again
-   and answer **no** to practice mode to let it trade on the **demo** account.
+5. Double-click **`start_bot.bat`**. It starts the bot and opens the
+   **dashboard** in your browser (see below). It starts in *practice mode*: it
+   records what it would trade but sends no orders.
+6. Watch the dashboard for a week. When it behaves sensibly, open its **Settings**
+   page, turn off practice mode, save, and restart the bot (close its window and
+   run `start_bot.bat`) to let it trade on the **demo** account.
 7. Stay on demo for 2-3 months and compare with the backtest before even
    considering real money. Real money also requires you to set
    `allow_live = true` by hand in `config.toml`; the bot refuses otherwise.
 
-## Changing settings later
+## The dashboard
 
-Open `config.toml` in Notepad. The important lines:
+`start_bot.bat` opens it automatically. To open it again later (it does not
+need the bot to be running), double-click **`start_dashboard.bat`** or visit
+http://127.0.0.1:8765 on the same computer.
+
+**Is the bot running?** The big lamp at the top answers that, and it is based on
+the bot checking in every ~30 seconds (a "heartbeat"), not on guesswork:
+
+| Lamp | Meaning |
+|---|---|
+| Green: running | Checked in recently. The bar shows how long since its last check. |
+| Amber: paused | Running, but not opening new trades (you pressed Pause). |
+| Red: not responding | No check-in for 2+ minutes. The window was probably closed or MetaTrader 5 is stuck. Run `start_bot.bat`. Trades it opened may still be open at your broker with their stop-loss, so check MetaTrader 5. |
+| Red: stopped | The bot stopped on purpose (emergency stop, or too many errors in a row). The reason is shown. |
+| Grey: not started | `start_bot.bat` has not been run yet. |
+| Grey: lost connection | The dashboard itself was closed. Run `start_dashboard.bat`. |
+
+Below the lamp: a plain-language activity feed (including why a signal was
+skipped), your account and drawdown against its limit, an equity chart, what
+each pair's market looks like right now, and any open trades.
+
+**Buttons**
+- **Pause new trades**: the bot keeps managing open trades (including trailing
+  stops) but opens none. Press again to resume. Survives restarts.
+- **Emergency stop**: asks you to confirm, then closes every trade the bot
+  opened and stops it. Starting the bot again works normally.
+
+**Settings page**: change mode, pairs, practice mode, risk limits and rules with
+checks on every value (it explains what is wrong instead of saving it). Changes
+apply the next time you start the bot, and the page tells you when new settings
+are waiting. The old file is kept as `config.toml.bak`. Two things can only be
+changed by hand in `config.toml`, on purpose: `allow_live` (real-money trading)
+and `magic`, so nobody can switch the bot to a live account from a web page.
+
+## Changing settings by hand
+
+You can also open `config.toml` in Notepad. The important lines:
 
 - `mode = "auto"` or `"manual"`
 - `risk_per_trade = 0.005` means 0.5% of your account risked per trade
@@ -54,10 +91,12 @@ Open `config.toml` in Notepad. The important lines:
 If you mistype something, the bot refuses to start and tells you which setting
 is wrong instead of guessing.
 
-## Emergency stop
+## Emergency stop without the dashboard
 
 Create an empty file named `KILL` in the bot's folder. On its next cycle the
-bot closes every position it opened and stops.
+bot closes every position it opened and stops (the file is removed once handled).
+A `KILL` file left over from before the bot started is ignored. An empty file
+named `PAUSE` does the same as the Pause button.
 
 ## Checking whether auto mode helps on real data
 

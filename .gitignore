@@ -14,3 +14,7 @@ data/
 logs/
 state.json
 KILL
+PAUSE
+runtime/
+config.toml.bak
+config.toml.new

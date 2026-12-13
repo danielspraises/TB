@@ -47,13 +47,28 @@ Server 2019/2022. Stellar Plus can still host a read-only status page later.
    ("at startup", restart on failure) so it survives reboots, with MT5 also
    set to start and auto-login.
 
+## Dashboard and remote access
+
+`start_bot.bat` also opens the dashboard at http://127.0.0.1:8765 on the VPS. To
+view it from the VPS itself, use Remote Desktop. It listens on the VPS only, by design: it
+can change settings and stop the bot.
+
+To check on it from your own computer or phone, do not open the port to the
+internet. Use a private tunnel instead (an SSH tunnel, or a private network such as
+Tailscale), then browse to the tunnelled address. If you must bind another address,
+set the `TB_DASH_PASSWORD` environment variable and start
+`python scripts\run_dashboard.py --host <address>`; the dashboard refuses to start
+on a non-local address without a password. That password travels over plain HTTP,
+so treat it as a minimum, not a substitute for a tunnel and a firewall rule.
+Real-money trading (`allow_live`) cannot be switched on from the dashboard.
+
 ## Operating rules
 
-- **Kill switch:** create a file named `KILL` in the bot's folder. It flattens
-  every position and stops the bot on the next cycle.
+- **Kill switch:** the dashboard's Emergency stop button, or create a file named `KILL` in
+  the bot's folder. It flattens every position and stops the bot on the next cycle.
 - **After a drawdown halt:** the bot stays halted across restarts. Review what
   happened first; only then delete `state.json` (or reset the halt in code).
-- Check `logs/bot.log` daily at first. Alerts go to Telegram if configured.
+- Check the dashboard daily at first (and `logs/bot.log` for detail). Alerts go to Telegram if configured.
 - Keep the VPS clock and MT5 connection healthy; the bot stops itself after
   repeated failed cycles and alerts you.
 - Back up `config.toml` and `state.json`; never commit them.

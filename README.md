@@ -12,6 +12,9 @@ tb/
   strategy.py     trend breakout signals + ATR trailing stop (pure, no broker calls)
   regime.py       auto mode: trending / transition / ranging / volatile detection
   wizard.py       plain-language setup questions -> config.toml
+  status.py       heartbeat, status snapshot and activity feed the bot publishes
+  settings_edit.py  validated, whitelisted settings editing for the dashboard
+  dashboard/      local web dashboard (server.py + index.html, no extra installs)
   risk.py         position sizing, daily loss / drawdown / exposure limits (sticky halt)
   backtest.py     bar-by-bar simulator: next-bar fills, spread, slippage, gap-aware stops
   bot.py          live loop: one decision per closed bar, state persistence, kill switch
@@ -19,10 +22,12 @@ tb/
     base.py       Broker interface
     mt5.py        MetaTrader 5 adapter (Windows, NOT yet tested on a live terminal)
     mock.py       in-memory broker for tests
-scripts/          setup_wizard.py, run_backtest.py, export_mt5_history.py, run_bot.py
+scripts/          setup_wizard.py, run_dashboard.py, run_backtest.py, export_mt5_history.py, run_bot.py
 setup.bat         Windows one-click install + wizard (not yet tested on Windows)
-start_bot.bat     Windows one-click start (not yet tested on Windows)
-tests/            34 tests: sizing, limits, no-lookahead, ADX vs reference, auto mode, wizard, bot loop
+start_bot.bat     Windows one-click start of the bot + dashboard (not yet tested on Windows)
+start_dashboard.bat  opens the dashboard only (not yet tested on Windows)
+tests/            78 tests: sizing, limits, no-lookahead, ADX vs reference, auto mode, wizard,
+                  bot loop, heartbeat/status, settings editing, dashboard server security
 docs/DEPLOYMENT.md
 ```
 
@@ -36,6 +41,14 @@ docs/DEPLOYMENT.md
   peak equity halts the bot and flattens (stays halted across restarts until a
   human resets it).
 - A trade that cannot be sized within the risk budget is skipped, never rounded up.
+
+## Dashboard
+
+`start_bot.bat` opens a local dashboard (http://127.0.0.1:8765): a status lamp driven
+by the bot's heartbeat (running / paused / not responding / stopped), a plain-language
+activity feed, account and drawdown, per-pair market reading, open trades, Pause and
+Emergency stop buttons, and a validated Settings page. It listens on this computer
+only. See [docs/GETTING_STARTED.md](docs/GETTING_STARTED.md).
 
 ## Auto and manual mode
 
@@ -78,6 +91,8 @@ backtest before any real money, and smallest size when you do go live.
   held for days pay swap; model it before going live.
 - `fx_spec` assumes a USD account; JPY pair tick value is approximate. Live
   sizing reads the true contract spec from the broker.
+- The dashboard was checked in a real browser against simulated bot data (desktop, dark mode,
+  phone width, lost-connection and stale states), not yet against a live MT5 run.
 - The `.bat` launchers are untested on Windows (they are a few lines; report any error).
 - Auto mode is a filter, not a predictor: ADX lags, so it can miss the start of a trend.
 - One strategy, no news filter, no portfolio optimisation. Single-symbol backtests only.
