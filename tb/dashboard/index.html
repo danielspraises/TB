@@ -343,8 +343,11 @@ function heroModel() {
       sub: `No check-in for ${ago(age).replace(" ago", "")}. Its window may have been closed, or MetaTrader 5 may be stuck. Run start_bot.bat to start it again.`, meter: age, limit: st.stale_after };
     case "stopped": return { lamp: "bad", title: "The bot has stopped",
       sub: `${st.stop_reason || ""} Run start_bot.bat to start it again.`.trim() };
+    case "failed": return { lamp: "bad",
+      title: st.failure.phase === "running" ? "The bot crashed" : "The bot could not start",
+      sub: st.failure.hint };
     case "never_started": return { lamp: "", title: "The bot has not started yet",
-      sub: "Run start_bot.bat. This page updates by itself when the bot begins." };
+      sub: "Run start_bot.bat. This page updates by itself when the bot begins. If you already ran it and nothing happened, look at its black window for the error, or open logs\\bot.log." };
     default: return { lamp: "", title: "Cannot read the bot's status",
       sub: "The file may be mid-write. This page tries again every few seconds." };
   }
@@ -379,8 +382,10 @@ function renderNotices() {
   if (!current) return;
   const st = current.status, risk = st.risk || {}, acct = st.account;
   const out = [];
-  if (st.state === "stopped" || st.state === "never_started" || st.state === "unreadable") {
-    // lamp already says it; only add the practice/real-money facts when we know them
+  if (st.state === "failed") {
+    out.push(notice("bad", h("b", {}, "What went wrong: "), st.failure.message));
+    box.append(...out);
+    return;
   }
   if (current.kill_pending) out.push(notice("bad", h("b", {}, "Emergency stop requested. "), "The bot closes its trades and stops on its next check."));
   if (risk.halted) out.push(notice("bad", h("b", {}, "Trading is halted. "), `${risk.halt_reason}. It stays halted until you review what happened and reset it (delete state.json, then restart the bot).`));

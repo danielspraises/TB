@@ -211,3 +211,90 @@ def test_half_written_event_line_is_ignored(tmp_path):
     with (tmp_path / "events.jsonl").open("a") as f:
         f.write('{"ts": "2026-12-13T12:00:00Z", "kind": "che')
     assert [e["msg"] for e in read_events(tmp_path)] == ["good"]
+
+
+# ---- startup / crash diagnostics -------------------------------------------
+
+from tb.status import (clear_startup_failure, explain_startup_error,  # noqa: E402
+                       record_startup_failure)
+
+
+def test_hints_are_specific_for_the_common_first_run_problems():
+    cases = {
+        "MT5 initialize failed: (-10005, 'IPC timeout')": "Open the MetaTrader 5 app",
+        "MetaTrader5 package not installed (Windows only)": "setup.bat",
+        "MT5 has no logged-in account": "not logged in",
+        "Real-money account detected and allow_live is false. Aborting.": "demo account",
+        "unknown symbol EURUSD.x": "Ctrl+M",
+        "Settings problem: risk_per_trade must be between 0 and 0.02": "Settings page",
+        "config.toml not found. Run setup.bat first.": "setup.bat",
+        "ModuleNotFoundError: No module named 'pandas'": "setup.bat",
+    }
+    for message, expect in cases.items():
+        assert expect in explain_startup_error(message), message
+    assert "bot.log" in explain_startup_error("something nobody anticipated")
+
+
+def test_failure_shows_until_a_newer_heartbeat_replaces_it(tmp_path):
+    record_startup_failure(tmp_path, "MT5 initialize failed: nope", now=NOW)
+    s = read_status(tmp_path, now=NOW + timedelta(seconds=5))
+    assert s["state"] == "failed" and s["failure"]["phase"] == "starting"
+    assert "MetaTrader 5" in s["failure"]["hint"]
+
+    # a later successful start writes a newer heartbeat: the failure no longer applies
+    _, bot, rt = build(tmp_path)
+    bot.step(NOW + timedelta(minutes=1))
+    assert read_status(rt, now=NOW + timedelta(minutes=1, seconds=5))["state"] == "running"
+    clear_startup_failure(rt)
+    assert not (rt / "startup_error.json").exists()
+
+
+def test_crash_after_running_is_reported_as_a_failure(tmp_path):
+    _, bot, rt = build(tmp_path)
+    bot.step(NOW)
+    record_startup_failure(rt, "ValueError: boom", phase="running", now=NOW + timedelta(seconds=40))
+    s = read_status(rt, now=NOW + timedelta(seconds=45))
+    assert s["state"] == "failed" and s["failure"]["phase"] == "running"
+
+
+def test_garbage_failure_file_does_not_break_status(tmp_path):
+    (tmp_path / "startup_error.json").write_text("{nope")
+    assert read_status(tmp_path)["state"] == "never_started"
+    (tmp_path / "startup_error.json").write_text('{"ts": "not a date"}')
+    assert read_status(tmp_path)["state"] == "failed"
+
+
+def test_real_run_bot_script_explains_itself_when_mt5_is_unavailable(tmp_path):
+    """Runs the actual script. Linux has no MetaTrader 5, which is the same failure a
+    Windows PC shows when MT5 is missing, so the message and dashboard state are real."""
+    import os
+    import subprocess
+    import sys
+    from pathlib import Path
+
+    from tb.wizard import Answers, render_config
+
+    (tmp_path / "config.toml").write_text(render_config(Answers()))
+    root = Path(__file__).resolve().parents[1]
+    run = subprocess.run([sys.executable, str(root / "scripts" / "run_bot.py")], cwd=tmp_path,
+                         capture_output=True, text=True, timeout=60,
+                         env={**os.environ, "PYTHONPATH": str(root)})
+    assert run.returncode == 1
+    assert "THE BOT DID NOT START" in run.stdout and "What to do" in run.stdout
+    state = read_status(tmp_path / "runtime")
+    assert state["state"] == "failed"
+    assert "MetaTrader5" in state["failure"]["message"]
+    assert (tmp_path / "logs" / "bot.log").exists()
+
+
+def test_run_bot_without_config_points_at_setup(tmp_path):
+    import os
+    import subprocess
+    import sys
+    from pathlib import Path
+    root = Path(__file__).resolve().parents[1]
+    run = subprocess.run([sys.executable, str(root / "scripts" / "run_bot.py")], cwd=tmp_path,
+                         capture_output=True, text=True, timeout=60,
+                         env={**os.environ, "PYTHONPATH": str(root)})
+    assert run.returncode == 1 and "setup.bat" in run.stdout
+    assert read_status(tmp_path / "runtime")["state"] == "failed"

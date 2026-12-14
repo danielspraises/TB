@@ -28,7 +28,7 @@ trusting either.
 
 ## Steps (Windows)
 
-1. Install Python 3.11+ from python.org. Tick **Add Python to PATH**.
+1. Install Python **3.11 or newer** from python.org (older versions do not work). Tick **Add Python to PATH**.
 2. Install MetaTrader 5 from your broker. Log in to a **demo** account.
    In MT5: Tools > Options > Expert Advisors > tick *Allow algorithmic trading*.
 3. Download this project (green Code button > Download ZIP, or `git clone`).
@@ -59,6 +59,7 @@ the bot checking in every ~30 seconds (a "heartbeat"), not on guesswork:
 | Amber: paused | Running, but not opening new trades (you pressed Pause). |
 | Red: not responding | No check-in for 2+ minutes. The window was probably closed or MetaTrader 5 is stuck. Run `start_bot.bat`. Trades it opened may still be open at your broker with their stop-loss, so check MetaTrader 5. |
 | Red: stopped | The bot stopped on purpose (emergency stop, or too many errors in a row). The reason is shown. |
+| Red: could not start / crashed | The bot hit a problem. The page says what went wrong and what to do (for example: MetaTrader 5 not open or not logged in, wrong pair name, invalid setting). The same text appears in the bot's black window and in `logs\bot.log`. |
 | Grey: not started | `start_bot.bat` has not been run yet. |
 | Grey: lost connection | The dashboard itself was closed. Run `start_dashboard.bat`. |
 

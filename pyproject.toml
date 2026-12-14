@@ -6,7 +6,7 @@ build-backend = "setuptools.build_meta"
 name = "tb"
 version = "0.1.0"
 description = "Risk-first automated forex trading bot (MetaTrader 5)"
-requires-python = ">=3.10"
+requires-python = ">=3.11"
 dependencies = ["pandas>=2.0", "numpy>=1.24"]
 
 [project.optional-dependencies]

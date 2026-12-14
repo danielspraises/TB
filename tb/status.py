@@ -37,6 +37,65 @@ def parse_iso(text: str) -> datetime:
     return datetime.strptime(text, "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=timezone.utc)
 
 
+STARTUP_HINTS = (
+    ("metatrader5 package not installed",
+     "The MetaTrader5 Python package is missing, or this is not a Windows computer. "
+     "Run setup.bat again on the Windows computer that has MetaTrader 5."),
+    ("initialize failed",
+     "The bot could not reach MetaTrader 5. Open the MetaTrader 5 app, log in to your demo "
+     "account, and tick Tools > Options > Expert Advisors > Allow algorithmic trading. "
+     "If MetaTrader 5 is installed somewhere unusual, set the MT5_PATH environment variable."),
+    ("no logged-in account",
+     "MetaTrader 5 is open but not logged in. Log in to your demo account, then start the bot again."),
+    ("real-money account",
+     "The account logged in to MetaTrader 5 is a real-money account and allow_live is off. "
+     "Log in to a demo account instead. Allowing live trading is a deliberate manual edit of "
+     "allow_live in config.toml."),
+    ("unknown symbol",
+     "MetaTrader 5 does not know that pair name. In MetaTrader 5 press Ctrl+M (Market Watch) and "
+     "copy the exact name; some brokers add a suffix such as EURUSD.m. Fix it on the Settings page."),
+    ("cannot select",
+     "MetaTrader 5 could not add that pair to Market Watch. Check the exact pair name with your broker."),
+    ("settings problem",
+     "A setting is invalid. Fix the setting named in the message on the Settings page, "
+     "or run setup.bat to create a fresh config.toml."),
+    ("config.toml",
+     "The settings file is missing or unreadable. Run setup.bat to create one."),
+    ("modulenotfounderror",
+     "A required package is missing. Run setup.bat again."),
+)
+
+
+def explain_startup_error(message: str) -> str:
+    low = message.lower()
+    for needle, hint in STARTUP_HINTS:
+        if needle in low:
+            return hint
+    return "Open logs\\bot.log for the full details, or send that file to whoever is helping you."
+
+
+def record_startup_failure(directory: str | Path, message: str, phase: str = "starting",
+                           now: Optional[datetime] = None) -> dict:
+    """Leave a note the dashboard can show when the bot dies before or after it is
+    running, so a closed window never means a silent failure."""
+    directory = Path(directory)
+    directory.mkdir(parents=True, exist_ok=True)
+    info = {"ts": iso(now or datetime.now(timezone.utc)), "phase": phase,
+            "message": message[:600], "hint": explain_startup_error(message)}
+    try:
+        (directory / "startup_error.json").write_text(json.dumps(info), encoding="utf-8")
+    except OSError:
+        log.exception("could not record the startup failure")
+    return info
+
+
+def clear_startup_failure(directory: str | Path) -> None:
+    try:
+        (Path(directory) / "startup_error.json").unlink(missing_ok=True)
+    except OSError:
+        pass
+
+
 class NullStatus:
     """Used when no runtime folder is configured (tests, one-off scripts)."""
 
@@ -124,14 +183,25 @@ def read_status(directory: str | Path, now: Optional[datetime] = None) -> dict:
     directory = Path(directory)
     now = now or datetime.now(timezone.utc)
     path = directory / "status.json"
+    failure = _read_json(directory / "startup_error.json")
+    data = _read_json(path) if path.exists() else None
+    age: Optional[int] = None
+    if isinstance(data, dict) and "heartbeat" in data:
+        try:
+            age = max(0, int((now - parse_iso(data["heartbeat"])).total_seconds()))
+        except ValueError:
+            data = None
+    if isinstance(failure, dict) and "ts" in failure:
+        # A failure newer than the last heartbeat means the bot is not running because of it.
+        try:
+            newer = age is None or parse_iso(failure["ts"]) >= parse_iso(data["heartbeat"])
+        except (ValueError, TypeError, KeyError):
+            newer = True
+        if newer:
+            return {"state": "failed", "failure": failure}
     if not path.exists():
         return {"state": "never_started"}
-    data = _read_json(path)
-    if not isinstance(data, dict) or "heartbeat" not in data:
-        return {"state": "unreadable"}
-    try:
-        age = max(0, int((now - parse_iso(data["heartbeat"])).total_seconds()))
-    except ValueError:
+    if not isinstance(data, dict) or age is None:
         return {"state": "unreadable"}
     limit = stale_after(data.get("poll_seconds", 30))
     if data.get("stopped"):
