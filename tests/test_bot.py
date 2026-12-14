@@ -15,7 +15,7 @@ def build(tmp_path, dry_run=False):
     broker = MockBroker({"EURUSD": breakout_candles()})
     risk = RiskManager(RiskConfig(), 10_000)
     cfg = BotConfig(symbols=["EURUSD"], dry_run=dry_run, state_path=str(tmp_path / "state.json"),
-                    kill_file=str(tmp_path / "KILL"))
+                    kill_file=str(tmp_path / "KILL"), pause_file=str(tmp_path / "PAUSE"))
     return broker, Bot(broker, small_strategy(), risk, cfg)
 
 
@@ -44,7 +44,7 @@ def test_state_survives_restart_without_reentry(tmp_path):
     broker.close_position(broker.positions()[0])
     risk = RiskManager(RiskConfig(), 10_000)
     cfg = BotConfig(symbols=["EURUSD"], state_path=str(tmp_path / "state.json"),
-                    kill_file=str(tmp_path / "KILL"))
+                    kill_file=str(tmp_path / "KILL"), pause_file=str(tmp_path / "PAUSE"))
     bot2 = Bot(broker, small_strategy(), risk, cfg)
     bot2.step(NOW)
     assert broker.orders_sent == 1

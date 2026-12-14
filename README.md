@@ -26,6 +26,7 @@ scripts/          setup_wizard.py, run_dashboard.py, run_backtest.py, export_mt5
 setup.bat         Windows one-click install + wizard (not yet tested on Windows)
 start_bot.bat     Windows one-click start of the bot + dashboard (not yet tested on Windows)
 start_dashboard.bat  opens the dashboard only (not yet tested on Windows)
+set_remote.bat   sets the dashboard password and private phone address (not yet tested on Windows)
 tests/            78 tests: sizing, limits, no-lookahead, ADX vs reference, auto mode, wizard,
                   bot loop, heartbeat/status, settings editing, dashboard server security
 docs/DEPLOYMENT.md
@@ -48,7 +49,9 @@ docs/DEPLOYMENT.md
 by the bot's heartbeat (running / paused / not responding / stopped), a plain-language
 activity feed, account and drawdown, per-pair market reading, open trades, Pause and
 Emergency stop buttons, and a validated Settings page. It listens on this computer
-only. See [docs/GETTING_STARTED.md](docs/GETTING_STARTED.md).
+only unless you set up private remote access for your own phone and laptop
+(password + Tailscale): see [docs/PHONE_AND_REMOTE.md](docs/PHONE_AND_REMOTE.md).
+See also [docs/GETTING_STARTED.md](docs/GETTING_STARTED.md).
 
 ## Auto and manual mode
 

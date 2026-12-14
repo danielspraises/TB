@@ -53,13 +53,11 @@ Server 2019/2022. Stellar Plus can still host a read-only status page later.
 view it from the VPS itself, use Remote Desktop. It listens on the VPS only, by design: it
 can change settings and stop the bot.
 
-To check on it from your own computer or phone, do not open the port to the
-internet. Use a private tunnel instead (an SSH tunnel, or a private network such as
-Tailscale), then browse to the tunnelled address. If you must bind another address,
-set the `TB_DASH_PASSWORD` environment variable and start
-`python scripts\run_dashboard.py --host <address>`; the dashboard refuses to start
-on a non-local address without a password. That password travels over plain HTTP,
-so treat it as a minimum, not a substitute for a tunnel and a firewall rule.
+To check on it from your own phone or computer, do not open the port to the
+internet. Run `set_remote.bat` (password plus your `.ts.net` address), install Tailscale
+on the VPS and your devices, and run `tailscale serve --bg 8765` on the VPS. Never use
+`tailscale funnel`. Full steps: [PHONE_AND_REMOTE.md](PHONE_AND_REMOTE.md). The dashboard
+refuses to listen beyond this machine without a password.
 Real-money trading (`allow_live`) cannot be switched on from the dashboard.
 
 ## Operating rules

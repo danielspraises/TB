@@ -1,7 +1,11 @@
 """Dashboard web server (standard library only, nothing extra to install).
 
 Security model. The dashboard can change settings and stop the bot, so:
-- it listens on 127.0.0.1 only unless you pass --host AND set TB_DASH_PASSWORD;
+- it listens on 127.0.0.1 only. For phones and other computers, expose it with a
+  PRIVATE tunnel (Tailscale Serve) that forwards to 127.0.0.1, list that address
+  in config.toml [dashboard] allowed_hosts, and set a password (set_remote.bat);
+- a password is required whenever remote access is on; it is stored only as a
+  salted hash, and repeated wrong guesses lock the client out for a minute;
 - the Host header must be a name we expect (blocks DNS-rebinding attacks);
 - every change (POST) needs a per-run secret token that only the page we serve
   knows, plus a JSON content type (blocks other websites from poking it);
@@ -12,9 +16,11 @@ Security model. The dashboard can change settings and stop the bot, so:
 
 from __future__ import annotations
 
+import hashlib
 import hmac
 import json
 import secrets
+import time
 from base64 import b64decode
 from datetime import datetime, timezone
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -23,6 +29,7 @@ from typing import Optional
 
 from .. import settings_edit
 from ..status import iso, read_equity, read_events, read_status
+from . import auth
 
 HTML_PATH = Path(__file__).with_name("index.html")
 LOOPBACK = {"localhost", "127.0.0.1", "[::1]"}
@@ -45,14 +52,24 @@ class DashboardApp:
         kill_file: str | Path = "KILL",
         password: Optional[str] = None,
         extra_hosts: tuple[str, ...] = (),
+        password_file: str | Path = "dashboard_auth.json",
+        lockout: Optional[auth.Lockout] = None,
     ):
         self.runtime_dir = Path(runtime_dir)
         self.config_path = Path(config_path)
         self.pause_file = Path(pause_file)
         self.kill_file = Path(kill_file)
         self.password = password or None
-        self.allowed_hosts = LOOPBACK | {h.lower() for h in extra_hosts}
+        self.password_file = Path(password_file)
+        self.extra_hosts = tuple(h.lower() for h in extra_hosts)
+        self.allowed_hosts = LOOPBACK | set(self.extra_hosts)
         self.token = secrets.token_urlsafe(24)
+        self.lockout = lockout or auth.Lockout()
+        self._verified: dict[str, float] = {}  # sha256(Authorization header) -> expiry
+
+    @property
+    def has_password(self) -> bool:
+        return bool(self.password) or auth.load_record(self.password_file) is not None
 
     # ---- plumbing --------------------------------------------------------
     @staticmethod
@@ -61,26 +78,54 @@ class DashboardApp:
         headers.update(extra or {})
         return status, headers, json.dumps(payload).encode()
 
-    def _authorized(self, headers: dict) -> bool:
-        if not self.password:
+    def _password_ok(self, supplied: str) -> bool:
+        if self.password and hmac.compare_digest(supplied.encode(), self.password.encode()):
             return True
-        auth = headers.get("authorization", "")
-        if not auth.lower().startswith("basic "):
-            return False
-        try:
-            _, _, supplied = b64decode(auth[6:]).decode().partition(":")
-        except Exception:
-            return False
-        return hmac.compare_digest(supplied.encode(), self.password.encode())
+        record = auth.load_record(self.password_file)
+        return record is not None and auth.check_password(supplied, record)
+
+    def _authorized(self, headers: dict, client: str = "-"):
+        """Returns (ok, retry_after_seconds). The password file is re-read on every
+        request, so setting a password while the dashboard runs takes effect at once."""
+        if not self.has_password:
+            return True, 0
+        wait = self.lockout.retry_after(client)
+        if wait:
+            return False, wait
+        header = headers.get("authorization", "")
+        now = time.monotonic()
+        key = hashlib.sha256(header.encode()).hexdigest()
+        if header and self._verified.get(key, 0) > now:  # skip the slow hash on repeat polls
+            return True, 0
+        ok = False
+        if header.lower().startswith("basic "):
+            try:
+                _, _, supplied = b64decode(header[6:]).decode().partition(":")
+                ok = self._password_ok(supplied)
+            except Exception:
+                ok = False
+        if ok:
+            self.lockout.succeeded(client)
+            if len(self._verified) > 200:
+                self._verified.clear()
+            self._verified[key] = now + 600
+            return True, 0
+        if header:  # a browser's first, header-less request is not a wrong guess
+            self.lockout.failed(client)
+        return False, 0
 
     # ---- request handling ------------------------------------------------
-    def handle(self, method: str, path: str, headers, body: bytes = b""):
+    def handle(self, method: str, path: str, headers, body: bytes = b"", client: str = "-"):
         h = {k.lower(): v for k, v in dict(headers).items()}
         path = path.split("?", 1)[0]
 
         if _host_only(h.get("host", "")) not in self.allowed_hosts:
             return self._json(403, {"error": "Unexpected host name."})
-        if not self._authorized(h):
+        ok, wait = self._authorized(h, client)
+        if wait:
+            return self._json(429, {"error": f"Too many wrong passwords. Try again in {wait} seconds."},
+                              {"Retry-After": str(wait)})
+        if not ok:
             return self._json(401, {"error": "Password required."},
                               {"WWW-Authenticate": 'Basic realm="TB dashboard"'})
 
@@ -154,9 +199,11 @@ class DashboardApp:
 
 
 def make_server(app: DashboardApp, host: str = "127.0.0.1", port: int = 8765) -> ThreadingHTTPServer:
-    if host not in ("127.0.0.1", "localhost", "::1") and not app.password:
-        raise SystemExit("Refusing to listen on a non-local address without a password. "
-                         "Set the TB_DASH_PASSWORD environment variable first.")
+    remote = host not in ("127.0.0.1", "localhost", "::1") or bool(app.extra_hosts)
+    if remote and not app.has_password:
+        raise SystemExit("Remote access is switched on but no dashboard password is set, so the "
+                         "dashboard will not start. Run set_remote.bat (or "
+                         "python scripts\\setup_remote.py) to set one.")
 
     class Handler(BaseHTTPRequestHandler):
         server_version = "TBDashboard"
@@ -167,7 +214,8 @@ def make_server(app: DashboardApp, host: str = "127.0.0.1", port: int = 8765) ->
                 self.send_error(413)
                 return
             body = self.rfile.read(length) if length else b""
-            status, headers, payload = app.handle(method, self.path, self.headers, body)
+            status, headers, payload = app.handle(method, self.path, self.headers, body,
+                                                  client=self.client_address[0])
             self.send_response(status)
             for k, v in headers.items():
                 self.send_header(k, v)

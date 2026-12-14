@@ -2,7 +2,10 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#12232b">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="TB bot">
 <title>TB bot dashboard</title>
 <style>
 :root {
@@ -50,6 +53,11 @@ body {
   font: 15px/1.5 var(--font); font-variant-numeric: tabular-nums;
 }
 button, input, select { font: inherit; color: inherit; }
+@media (pointer: coarse) {
+  .btn, .tabs button { min-height: 44px; }
+  .row input[type=checkbox] { width: 26px; height: 26px; }
+}
+@media (max-width: 640px) { .row input[type=text], .row input[type=number], .row select { font-size: 16px; } }
 :focus-visible { outline: 3px solid var(--accent); outline-offset: 2px; }
 [hidden] { display: none !important; }
 

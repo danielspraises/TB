@@ -17,4 +17,6 @@ KILL
 PAUSE
 runtime/
 config.toml.bak
+dashboard_auth.json
+dashboard_auth.json.tmp
 config.toml.new

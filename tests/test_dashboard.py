@@ -9,9 +9,15 @@ import pytest
 
 from tb import settings_edit
 from tb.config import load_settings
-from tb.dashboard.server import DashboardApp, make_server
+from tb.dashboard.server import DashboardApp as _RealApp
+from tb.dashboard.server import make_server
 from tb.status import StatusWriter
 from tests.test_status import NOW, build
+
+def DashboardApp(*args, **kwargs):  # noqa: N802 - never pick up a real password file from the cwd
+    kwargs.setdefault("password_file", "no-such-dir/dashboard_auth.json")
+    return _RealApp(*args, **kwargs)
+
 
 CONFIG = """[bot]
 mode = "auto"

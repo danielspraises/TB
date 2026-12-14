@@ -80,6 +80,10 @@ are waiting. The old file is kept as `config.toml.bak`. Two things can only be
 changed by hand in `config.toml`, on purpose: `allow_live` (real-money trading)
 and `magic`, so nobody can switch the bot to a live account from a web page.
 
+**From your phone or another computer:** see [PHONE_AND_REMOTE.md](PHONE_AND_REMOTE.md)
+(`set_remote.bat` plus Tailscale). Only you can sign in, and the bot only trades while
+your PC is on and awake.
+
 ## Changing settings by hand
 
 You can also open `config.toml` in Notepad. The important lines:
