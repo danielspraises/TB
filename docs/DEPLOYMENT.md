@@ -24,6 +24,8 @@ Server 2019/2022. Stellar Plus can still host a read-only status page later.
 
 ## VPS setup
 
+Step-by-step version for non-programmers: [VPS_SETUP.md](VPS_SETUP.md).
+
 1. Install MetaTrader 5 from your broker and log in to the **demo** account.
    Enable *Tools > Options > Expert Advisors > Allow algorithmic trading*.
 2. Install Python 3.11+ and Git. Then:
@@ -43,9 +45,9 @@ Server 2019/2022. Stellar Plus can still host a read-only status page later.
    such as `EURUSD.m`), keep `dry_run = true` first.
 5. Export history and backtest: `python scripts/export_mt5_history.py EURUSD H4`
    then `python scripts/run_backtest.py data\EURUSD_H4.csv EURUSD --oos-from 2024-01-01`.
-6. Run: `python scripts\run_bot.py`. Run it under Windows Task Scheduler
-   ("at startup", restart on failure) so it survives reboots, with MT5 also
-   set to start and auto-login.
+6. Run: `python scripts\run_bot.py`. `install_autostart.bat` sets up Task Scheduler
+   (runs `scripts\run_forever.py`, which restarts the bot after a crash); MT5 must also
+   start at sign-in and the VPS must auto-login.
 
 ## Dashboard and remote access
 

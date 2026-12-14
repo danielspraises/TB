@@ -26,6 +26,7 @@ scripts/          setup_wizard.py, run_dashboard.py, run_backtest.py, export_mt5
 setup.bat         Windows one-click install + wizard (not yet tested on Windows)
 start_bot.bat     Windows one-click start of the bot + dashboard (not yet tested on Windows)
 start_dashboard.bat  opens the dashboard only (not yet tested on Windows)
+install_autostart.bat  VPS: start bot + dashboard at sign-in, restart on crash (not yet tested on Windows)
 set_remote.bat   sets the dashboard password and private phone address (not yet tested on Windows)
 tests/            78 tests: sizing, limits, no-lookahead, ADX vs reference, auto mode, wizard,
                   bot loop, heartbeat/status, settings editing, dashboard server security
@@ -42,6 +43,11 @@ docs/DEPLOYMENT.md
   peak equity halts the bot and flattens (stays halted across restarts until a
   human resets it).
 - A trade that cannot be sized within the risk budget is skipped, never rounded up.
+
+## Running without your PC
+
+The bot runs on a Windows VPS (MetaTrader 5 needs Windows); your phone and laptop only view
+it. See [docs/VPS_SETUP.md](docs/VPS_SETUP.md).
 
 ## Dashboard
 
