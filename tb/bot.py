@@ -153,6 +153,7 @@ class Bot:
             "account": None if acc is None else {
                 "equity": acc.equity, "balance": acc.balance,
                 "currency": acc.currency, "is_demo": acc.is_demo,
+                "simulated": acc.simulated,
             },
             "risk": risk_info,
             "positions": [

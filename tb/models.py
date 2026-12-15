@@ -82,6 +82,7 @@ class AccountInfo:
     balance: float
     currency: str = "USD"
     is_demo: bool = True
+    simulated: bool = False
 
 
 @dataclass(frozen=True)

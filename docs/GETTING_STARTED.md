@@ -3,6 +3,9 @@
 You never have to write or edit Python. Everything is controlled by one
 settings file (`config.toml`), which the setup wizard creates for you.
 
+**New here? Start with [TEST_LOCALLY.md](TEST_LOCALLY.md):** `try_demo.bat` shows the whole
+bot working on a pretend market, and `check_setup.bat` tells you what to fix for MetaTrader 5.
+
 ## Auto vs manual mode
 
 | | Auto | Manual |

@@ -4,6 +4,7 @@ The bot needs MetaTrader 5, which only runs on Windows. So it lives on a
 **Windows VPS**: a small Windows computer you rent that is always on. Your PC
 and phone then only *look at* it through the dashboard; you can switch them off.
 
+**Do this only after you have tested locally** ([TEST_LOCALLY.md](TEST_LOCALLY.md)).
 You do this once. Total: about 45 minutes, plus the monthly rent.
 
 ## 1. Rent the VPS

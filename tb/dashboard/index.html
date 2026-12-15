@@ -409,7 +409,8 @@ function renderNotices() {
         : "The bot was not holding any trades."));
   }
   if (["running", "paused"].includes(st.state)) {
-    if (st.dry_run) out.push(notice("", h("b", {}, "Practice mode. "), "The bot only records what it would trade. No orders are sent."));
+    if (acct && acct.simulated) out.push(notice("", h("b", {}, "Simulation. "), "Prices and trades on this page are made up by a test market inside the bot. No broker is connected and no real or demo money is involved."));
+    else if (st.dry_run) out.push(notice("", h("b", {}, "Practice mode. "), "The bot only records what it would trade. No orders are sent."));
     else if (acct && acct.is_demo) out.push(notice("ok", h("b", {}, "Demo account. "), "Orders are being sent to your demo account."));
     else if (acct) out.push(notice("bad", h("b", {}, "Real money. "), "This bot is placing orders on a live account."));
   }
