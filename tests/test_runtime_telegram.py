@@ -61,8 +61,8 @@ class Harness:
         self.db: Database | None = None
         self.control: ControlState | None = None
 
-    async def setup(self):
-        self.db = Database(":memory:")
+    async def setup(self, path=":memory:"):
+        self.db = Database(path)
         await self.db.connect()
         self.control = ControlState(self.db)
 

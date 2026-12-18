@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import argparse
 import asyncio
+import json
 import logging
 import signal
 import sys
@@ -72,16 +73,42 @@ class Runtime:
     # ------------------------------------------------------------------ locks (non-LLM)
     async def check_locks(self) -> str | None:
         """Evaluate daily/weekly loss limits against live equity. Runs on a timer, independent of Claude."""
-        if self.control.killed:
-            return None
         now = self.clock()
         acct = await self.broker.get_account_summary()
         day, week = await self.control.roll_periods(acct.equity, now)
+        await self._publish_account(acct, day, week, now)  # read-only dashboard feed; never raises
+        if self.control.killed:
+            return None
         lock = evaluate_loss_locks(AccountState(acct.equity, day, week, acct.currency), self.limits)
         if lock is None:
             return None
         await self.apply_trigger(lock.trigger, lock.detail)
         return lock.trigger
+
+    async def _publish_account(self, acct, day: float, week: float, now: datetime) -> None:
+        """Write a snapshot the read-only dashboard can render. Failures are logged, never raised."""
+        try:
+            trades = await self.broker.get_open_trades()
+            snap = {
+                "ts": now.isoformat(),
+                "balance": acct.balance,
+                "equity": acct.equity,
+                "unrealized_pnl": acct.unrealized_pnl,
+                "currency": acct.currency,
+                "day_start_equity": day,
+                "week_start_equity": week,
+                "open_trades": [
+                    {"trade_id": t.trade_id, "instrument": t.instrument, "side": t.side, "units": abs(t.units), "entry": t.entry_price, "stop_loss": t.stop_loss, "take_profit": t.take_profit, "unrealized_pnl": t.unrealized_pnl, "opened_at": t.open_time.isoformat() if t.open_time else None}
+                    for t in trades
+                ],
+            }
+            await self.db.set_state("account", json.dumps(snap))
+            last = getattr(self, "_last_equity_log", None)
+            if last is None or (now - last).total_seconds() >= 300:  # one point per 5 minutes
+                await self.db.log_equity(now, acct.equity, acct.balance)
+                self._last_equity_log = now
+        except Exception:  # noqa: BLE001
+            log.exception("could not publish account snapshot")
 
     async def apply_trigger(self, trigger: str, detail: str) -> None:
         now = self.clock()
@@ -103,6 +130,10 @@ class Runtime:
                 await self.analyze_pair(instrument)
             except Exception:  # noqa: BLE001 - one pair failing must not stop the others
                 log.exception("analysis of %s failed", instrument)
+        try:
+            await self.db.set_state("last_cycle_at", self.clock().isoformat())
+        except Exception:  # noqa: BLE001
+            log.exception("could not record last cycle time")
 
     async def analyze_pair(self, instrument: str) -> RiskVerdict | None:
         if self.control.killed:
@@ -345,6 +376,20 @@ async def run_agent() -> int:
     holder["gw"] = gateway
     reconciler = Reconciler(broker, db, on_issue=notify)
 
+    lim = settings.risk_limits()
+    await db.set_state("config", json.dumps({
+        "mode": settings.oanda_env,
+        "timeframe": settings.analysis_timeframe,
+        "pairs": list(rt.pairs),
+        "limits": {"max_daily_loss_pct": lim.max_daily_loss_pct, "max_weekly_loss_pct": lim.max_weekly_loss_pct, "max_open_positions": lim.max_open_positions, "max_risk_pct": lim.max_risk_pct, "min_confidence": lim.min_confidence},
+    }))
+    dash = None
+    if settings.dashboard_enabled:
+        from dashboard.server import DashboardServer
+
+        dash = DashboardServer(settings.database_path, settings.dashboard_host, settings.dashboard_port, settings.dashboard_token.get_secret_value())
+        dash.start()
+
     stop = asyncio.Event()
     loop = asyncio.get_running_loop()
     for sig in (signal.SIGINT, signal.SIGTERM):
@@ -369,6 +414,8 @@ async def run_agent() -> int:
         except Exception:  # noqa: BLE001
             pass
         await notify("Agent stopping. Open trades remain protected by their broker-side SL/TP.")
+        if dash is not None:
+            dash.stop()
         await gateway.stop()
         await broker.aclose()
         await db.close()

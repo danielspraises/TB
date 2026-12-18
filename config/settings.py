@@ -45,6 +45,12 @@ class Settings(BaseSettings):
     news_blackout_minutes: float = Field(default=30.0, ge=0.0)
     econ_calendar_url: str = ""
 
+    # Read-only dashboard (binds to localhost unless a token is set)
+    dashboard_enabled: bool = True
+    dashboard_host: str = "127.0.0.1"
+    dashboard_port: int = Field(default=8765, ge=1, le=65535)
+    dashboard_token: SecretStr = SecretStr("")
+
     # Misc
     pairs_file: str = "config/pairs.yaml"
     database_path: str = "data/fx_agent.db"
@@ -58,6 +64,8 @@ class Settings(BaseSettings):
                 f"OANDA_ENV=live requires LIVE_TRADING_ARMED={LIVE_ARM_PHRASE}. "
                 "Refusing to start in live mode."
             )
+        if self.dashboard_enabled and self.dashboard_host not in ("127.0.0.1", "localhost", "::1") and not self.dashboard_token.get_secret_value():
+            raise ValueError("DASHBOARD_TOKEN is required when DASHBOARD_HOST is not a local address")
         if self.max_daily_loss_pct >= self.max_weekly_loss_pct:
             raise ValueError("MAX_DAILY_LOSS_PCT must be lower than MAX_WEEKLY_LOSS_PCT")
         return self

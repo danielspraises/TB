@@ -27,11 +27,12 @@ dev = [
 ]
 
 [tool.setuptools]
-packages = ["config", "engine", "agent", "brokers", "comms", "storage"]
+packages = ["config", "engine", "agent", "brokers", "comms", "storage", "dashboard"]
 py-modules = ["main"]
 
 [tool.setuptools.package-data]
 config = ["pairs.yaml"]
+dashboard = ["index.html"]
 
 [tool.pytest.ini_options]
 pythonpath = ["."]

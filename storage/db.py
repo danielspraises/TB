@@ -46,6 +46,9 @@ CREATE TABLE IF NOT EXISTS chat_history (
 CREATE TABLE IF NOT EXISTS bot_state (
     key TEXT PRIMARY KEY, value TEXT, updated_at TEXT
 );
+CREATE TABLE IF NOT EXISTS equity_log (
+    ts TEXT PRIMARY KEY, equity REAL NOT NULL, balance REAL
+);
 """
 
 
@@ -227,6 +230,13 @@ class Database:
             (user_id, limit),
         )
         return list(reversed(rows))
+
+    # ------------------------------------------------------------------ equity history (dashboard)
+    async def log_equity(self, ts: datetime, equity: float, balance: float | None) -> None:
+        await self.execute("INSERT OR REPLACE INTO equity_log (ts,equity,balance) VALUES (?,?,?)", (_iso(ts), equity, balance))
+
+    async def equity_history(self, since: datetime) -> list[dict]:
+        return await self.query("SELECT ts, equity, balance FROM equity_log WHERE ts>=? ORDER BY ts", (_iso(since),))
 
     # ------------------------------------------------------------------ key/value state
     async def get_state(self, key: str, default: str | None = None) -> str | None:

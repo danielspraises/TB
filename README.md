@@ -41,6 +41,15 @@ Analysis runs once per closed candle (H1 by default, M15 optional), never in sub
 
 Clear a latched kill-switch (manual action only): `python main.py --reset-kill`
 
+### Dashboard
+
+While the agent runs, a read-only monitor is served at <http://127.0.0.1:8765>: bot state, equity, how close
+you are to the daily/weekly loss limits, open trades, Claude's decisions with the risk gate's verdict, and
+closed trades. It opens the database read-only, answers GET only and has no controls (those stay in Telegram).
+It binds to localhost; to reach it from another machine set `DASHBOARD_HOST` **and** `DASHBOARD_TOKEN`
+(the server refuses to start without a token on a non-local address) and open `/?token=...`. Prefer an SSH
+tunnel or VPN over exposing it.
+
 ## Tests
 
 ```
