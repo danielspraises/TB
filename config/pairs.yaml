@@ -1,0 +1,20 @@
+# Allowed pairs. Only instruments listed here can ever be traded.
+# Session windows are UTC hours: trading allowed when start <= hour < end.
+# 21:00-23:00 UTC (rollover, wide spreads) is always blocked by the risk gate.
+defaults:
+  session_start_utc: 7
+  session_end_utc: 20
+
+pairs:
+  EUR_USD:
+    pip_size: 0.0001
+    price_precision: 5
+    max_spread_pips: 1.5
+  GBP_USD:
+    pip_size: 0.0001
+    price_precision: 5
+    max_spread_pips: 2.0
+  USD_JPY:
+    pip_size: 0.01
+    price_precision: 3
+    max_spread_pips: 1.5

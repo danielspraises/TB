@@ -3,22 +3,35 @@ requires = ["setuptools>=68"]
 build-backend = "setuptools.build_meta"
 
 [project]
-name = "tb"
+name = "fx-ai-agent"
 version = "0.1.0"
-description = "Risk-first automated forex trading bot (MetaTrader 5)"
-requires-python = ">=3.11"
-dependencies = ["pandas>=2.0", "numpy>=1.24"]
+description = "Autonomous AI Forex trading agent: deterministic quant engine + Claude orchestrator + hard risk gate"
+readme = "README.md"
+requires-python = ">=3.12"
+dependencies = [
+    "pandas>=2.2",
+    "numpy>=1.26",
+    "pydantic>=2.6",
+    "pydantic-settings>=2.2",
+    "anthropic>=0.40",
+    "httpx>=0.27",
+    "APScheduler>=3.10,<4",
+    "python-telegram-bot>=21.0",
+    "PyYAML>=6.0",
+]
 
 [project.optional-dependencies]
-# The MetaTrader5 package only installs on Windows.
-mt5 = ["MetaTrader5>=5.0.45; platform_system == 'Windows'"]
-dev = ["pytest>=7"]
+dev = [
+    "pytest>=8.0",
+    "pytest-asyncio>=0.23",
+]
 
-[tool.setuptools.packages.find]
-include = ["tb*"]
+[tool.setuptools]
+packages = ["config", "engine", "agent", "brokers", "comms", "storage"]
+py-modules = ["main"]
 
 [tool.setuptools.package-data]
-"tb.dashboard" = ["index.html"]
+config = ["pairs.yaml"]
 
 [tool.pytest.ini_options]
 pythonpath = ["."]
