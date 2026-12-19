@@ -20,7 +20,8 @@ LIVE_ARM_PHRASE = "YES_I_UNDERSTAND"
 class Settings(BaseSettings):
     model_config = SettingsConfigDict(env_file=".env", env_file_encoding="utf-8", extra="ignore", case_sensitive=False)
 
-    anthropic_api_key: SecretStr
+    # Optional: only needed when the superadmin switches the AI mode to "claude" (paid API usage)
+    anthropic_api_key: SecretStr = SecretStr("")
     # Fernet key that encrypts users' broker tokens at rest:  python main.py --generate-key
     app_encryption_key: SecretStr
 

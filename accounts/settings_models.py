@@ -34,7 +34,8 @@ class SystemSettings(BaseModel):
     news_blackout_minutes: float = Field(default=30.0, ge=0.0, le=240.0)
     analysis_timeframe: Literal["M15", "H1"] = "H1"
     enabled_pairs: list[str] = Field(default_factory=lambda: ["EUR_USD", "GBP_USD", "USD_JPY"])
-    # Claude
+    # AI: "claude" calls the paid Anthropic API; the test modes are free and never trade real money
+    ai_mode: Literal["claude", "test_rules", "test_hold"] = "test_rules"
     claude_model_analysis: str = Field(default="claude-sonnet-5-5", pattern=MODEL_NAME)
     claude_model_light: str = Field(default="claude-haiku-5-5", pattern=MODEL_NAME)
     claude_total_timeout_s: float = Field(default=90.0, ge=10.0, le=300.0)

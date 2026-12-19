@@ -151,6 +151,13 @@ function equityChart(points, cur) {
 }
 
 /* ---------------------------------------------------------------- dashboard */
+const AI_MODES = [
+  ["test_rules", "Test AI: simple rules (free)", "No Claude calls. A plain trend rule proposes trades on practice accounts so you can see the whole flow."],
+  ["test_hold", "Test AI: always hold (free)", "No Claude calls and no new trades. Good for checking logins, accounts and screens."],
+  ["claude", "Claude (paid API usage)", "Real analysis by Claude. Uses your Anthropic credit. Required for live (real-money) accounts."],
+];
+const aiLabel = (m) => (AI_MODES.find((x) => x[0] === m) || [m, m])[1];
+
 const STATUS = { executed: ["Executed", "good"], rejected: ["Blocked by risk gate", "warn"], hold: ["Hold", ""], error: ["Error", "bad"], failed: ["Order failed", "bad"], skipped: ["Skipped", ""], pending: ["Pending", "info"] };
 
 function bannerFor(sum, broker) {
@@ -206,6 +213,7 @@ async function dashboardView() {
       parts.push(h("div", { class: "card" }, h("h2", {}, "Connect your trading account"), h("p", { class: "muted" }, "Add your OANDA account ID and API token to let the agent trade for you within your risk limits. Start with a practice account."), h("a", { class: "btn primary", href: "#/settings" }, "Connect OANDA")));
       target.replaceChildren(...parts.filter(Boolean)); return;
     }
+    if (sum.ai_mode && sum.ai_mode !== "claude") parts.push(h("div", { class: "banner info", role: "status" }, h("strong", {}, "Test mode: Claude is switched off"), h("span", {}, "Decisions here come from a simple built-in test rule, not real AI analysis. Only practice accounts trade in this mode.")));
     const ban = bannerFor(sum, broker); if (ban) parts.push(ban);
     const a = sum.account, l = sum.loss;
     const used = l ? Math.min(100, (l.daily_loss_pct / eff.daily_loss_pct) * 100) : 0;
@@ -327,6 +335,17 @@ async function adminView() {
     const sys = o.system;
     const sysBanner = sys.state === "KILLED" ? h("div", { class: "banner bad", role: "status" }, h("strong", {}, "System kill-switch is ON"), h("span", {}, sys.reason + " No account can trade until you reset it."))
       : sys.state === "PAUSED" ? h("div", { class: "banner warn", role: "status" }, h("strong", {}, "System paused"), h("span", {}, "No new trades for any account.")) : null;
+    const aiSel = h("select", { id: "ai_mode", "aria-label": "AI mode" }, ...AI_MODES.map(([v, l]) => h("option", { value: v }, l)));
+    aiSel.value = o.settings.ai_mode;
+    const aiMsg = h("div", { class: "msg", role: "status" });
+    const aiHint = h("p", { class: "muted small" }, (AI_MODES.find((x) => x[0] === aiSel.value) || [])[2] || "");
+    aiSel.onchange = () => { aiHint.textContent = (AI_MODES.find((x) => x[0] === aiSel.value) || [])[2] || ""; };
+    const aiBtn = h("button", { class: "btn primary", type: "button", onclick: () => guarded(aiBtn, aiMsg, async () => {
+      await api("PUT", "/api/admin/settings", { ai_mode: aiSel.value });
+      setMsg(aiMsg, "Switched to: " + aiLabel(aiSel.value) + ". Applies from the next analysis.", true); setTimeout(render, 400);
+    }) }, "Apply");
+    const aiCard = h("div", { class: "card" }, h("h2", {}, "AI mode"), h("p", { class: "muted small" }, "Switch any time; no restart. Currently: " + aiLabel(o.settings.ai_mode) + "."), h("div", { class: "row" }, aiSel, aiBtn), aiHint, aiMsg,
+      o.settings.ai_mode === "claude" && !o.claude_key_configured ? h("p", { class: "bad small" }, "No ANTHROPIC_API_KEY on the server: every analysis will HOLD until you add one.") : null);
     const invMsg = h("div", { class: "msg", role: "status" }), invOut = h("div");
     const em = h("input", { type: "email", id: "i_em", required: true, autocomplete: "off" }), nm = h("input", { type: "text", id: "i_nm", autocomplete: "off" });
     const role = h("select", { id: "i_role" }, h("option", { value: "user" }, "User"), h("option", { value: "superadmin" }, "Superadmin"));
@@ -348,15 +367,16 @@ async function adminView() {
       if (u.broker && u.state === "KILLED") acts.push(act(u, "Reset kill", `/api/admin/users/${u.id}/reset-kill`));
       if (u.broker && u.status === "active") acts.push(act(u, "Kill", `/api/admin/users/${u.id}/kill`, true));
       const st = u.status !== "active" ? [u.status, u.status === "disabled" ? "bad" : "info"] : !u.broker ? ["No account", ""] : u.broker.status !== "ok" ? ["Broker issue", "bad"] : u.state === "KILLED" ? ["Killed", "bad"] : u.state === "PAUSED" ? ["Paused", "warn"] : u.state === "ACTIVE" ? ["Trading", "good"] : ["Waiting", ""];
-      return h("tr", {}, h("td", {}, h("div", {}, u.display_name), h("div", { class: "muted small" }, u.email)), h("td", {}, u.role === "superadmin" ? "Admin" : "User"), h("td", {}, h("span", { class: "pill " + st[1] }, st[0])),
-        h("td", {}, u.broker ? `${u.broker.env === "live" ? "Live" : "Practice"}` : "—"), h("td", { class: "num" }, u.equity != null ? money(u.equity, u.currency) : "—"), h("td", { class: "num " + cls(u.day_pnl_pct) }, u.day_pnl_pct != null ? pct(u.day_pnl_pct) : "—"),
-        h("td", { class: "num" }, u.open_trades ?? "—"), h("td", {}, u.telegram_linked ? "Yes" : "No"), h("td", {}, h("div", { class: "row" }, ...acts)));
+      const L = (label, cell, extra) => { cell.setAttribute("data-label", label); if (extra) cell.className = extra; return cell; };
+      return h("tr", {}, L("", h("td", {}, h("div", {}, u.display_name), h("div", { class: "muted small" }, u.email)), "first"), L("Role", h("td", {}, u.role === "superadmin" ? "Admin" : "User")), L("Status", h("td", {}, h("span", { class: "pill " + st[1] }, st[0]))),
+        L("Account", h("td", {}, u.broker ? `${u.broker.env === "live" ? "Live" : "Practice"}` : "—")), L("Equity", h("td", {}, u.equity != null ? money(u.equity, u.currency) : "—"), "num"), L("Today", h("td", {}, u.day_pnl_pct != null ? pct(u.day_pnl_pct) : "—"), "num " + cls(u.day_pnl_pct)),
+        L("Open trades", h("td", {}, String(u.open_trades ?? "—")), "num"), L("Telegram", h("td", {}, u.telegram_linked ? "Yes" : "No")), L("", h("td", {}, h("div", { class: "row" }, ...acts)), "acts"));
     });
-    const table = h("div", { class: "tablewrap" }, h("table", {}, h("thead", {}, h("tr", {}, ...["User", "Role", "Status", "Account", "Equity", "Today", "Open", "Telegram", ""].map((t, i) => h("th", { class: [4, 5, 6].includes(i) ? "num" : "" }, t)))), h("tbody", {}, rows)));
+    const table = h("div", { class: "tablewrap" }, h("table", { class: "stack" }, h("thead", {}, h("tr", {}, ...["User", "Role", "Status", "Account", "Equity", "Today", "Open", "Telegram", ""].map((t, i) => h("th", { class: [4, 5, 6].includes(i) ? "num" : "" }, t)))), h("tbody", {}, rows)));
     const c = o.counts;
     target.replaceChildren(
-      ...[h("div", { class: "pagehead" }, h("div", {}, h("h1", {}, "Overview & users"), h("div", { class: "muted small" }, `Last analysis ${ago(sys.last_cycle_at)} · live trading ${o.settings.allow_live ? "allowed" : "off"}${o.live_armed ? "" : " (not armed on the server)"}`))),
-      sysBanner,
+      ...[h("div", { class: "pagehead" }, h("div", {}, h("h1", {}, "Overview & users"), h("div", { class: "muted small" }, `Last analysis ${ago(sys.last_cycle_at)} · AI: ${aiLabel(o.settings.ai_mode)} · live trading ${o.settings.allow_live ? "allowed" : "off"}${o.live_armed ? "" : " (not armed on the server)"}`))),
+      sysBanner, aiCard,
       h("div", { class: "grid kpis" }, kpi("Active users", c.active || 0), kpi("Connected accounts", c.connected || 0), kpi("Invited", c.invited || 0), kpi("Disabled", c.disabled || 0)),
       h("div", { class: "card" }, h("h2", {}, "Whole system"), h("div", { class: "row" },
         sys.state === "PAUSED" ? sysAct("Resume all", "/api/admin/system/resume", {}) : sysAct("Pause all", "/api/admin/system/pause", {}),
@@ -380,13 +400,16 @@ async function adminSettingsView() {
   for (const [k, label, step] of SYS_FIELDS) { ins[k] = h("input", { type: "number", step, id: "s_" + k, value: s[k] }); fg.append(h("div", {}, h("label", { for: "s_" + k }, label), ins[k])); }
   const tf = h("select", { id: "s_tf" }, h("option", { value: "H1" }, "H1 (hourly)"), h("option", { value: "M15" }, "M15 (every 15 min)")); tf.value = s.analysis_timeframe;
   const pairs = h("input", { type: "text", id: "s_pairs", value: s.enabled_pairs.join(", ") });
-  const m1 = h("input", { type: "text", id: "s_m1", value: s.claude_model_analysis }), m2 = h("input", { type: "text", id: "s_m2", value: s.claude_model_light });
+  const models = h("datalist", { id: "model_list" }, ...["claude-haiku-5-5", "claude-sonnet-5-5", "claude-opus-5-5"].map((m) => h("option", { value: m })));
+  const m1 = h("input", { type: "text", id: "s_m1", list: "model_list", value: s.claude_model_analysis }), m2 = h("input", { type: "text", id: "s_m2", list: "model_list", value: s.claude_model_light });
+  const aiMode = h("select", { id: "s_ai" }, ...AI_MODES.map(([v, l]) => h("option", { value: v }, l))); aiMode.value = s.ai_mode;
   const live = h("input", { type: "checkbox", id: "s_live", disabled: !d.live_armed }); live.checked = s.allow_live;
-  fg.append(h("div", {}, h("label", { for: "s_tf" }, "Analysis timeframe"), tf), h("div", {}, h("label", { for: "s_pairs" }, "Pairs (comma separated)"), pairs), h("div", {}, h("label", { for: "s_m1" }, "Analysis model"), m1), h("div", {}, h("label", { for: "s_m2" }, "Light model (alerts)"), m2));
+  fg.append(h("div", {}, h("label", { for: "s_ai" }, "AI mode"), aiMode, h("div", { class: "hint" }, d.claude_key_configured ? "Claude key found on the server." : "No Claude key on the server: Claude mode is unavailable.")), models,
+    h("div", {}, h("label", { for: "s_tf" }, "Analysis timeframe"), tf), h("div", {}, h("label", { for: "s_pairs" }, "Pairs (comma separated)"), pairs), h("div", {}, h("label", { for: "s_m1" }, "Analysis model"), m1), h("div", {}, h("label", { for: "s_m2" }, "Light model (alerts)"), m2));
   const btn = h("button", { class: "btn primary", type: "submit" }, "Save settings");
   const form = h("form", { class: "card", onsubmit: async (e) => {
     e.preventDefault();
-    const body = { analysis_timeframe: tf.value, enabled_pairs: pairs.value.split(",").map((x) => x.trim()).filter(Boolean), claude_model_analysis: m1.value.trim(), claude_model_light: m2.value.trim(), allow_live: live.checked };
+    const body = { ai_mode: aiMode.value, analysis_timeframe: tf.value, enabled_pairs: pairs.value.split(",").map((x) => x.trim()).filter(Boolean), claude_model_analysis: m1.value.trim(), claude_model_light: m2.value.trim(), allow_live: live.checked };
     for (const [k] of SYS_FIELDS) body[k] = Number(ins[k].value);
     if (live.checked && !s.allow_live) { const v = await confirmDialog({ title: "Allow live accounts?", body: "Users will be able to connect real-money OANDA accounts. Be sure you are permitted to operate this for other people.", phrase: "YES_I_UNDERSTAND", danger: true, action: "Allow live" }); if (!v) return; body.confirm_live = "YES_I_UNDERSTAND"; }
     await guarded(btn, msg, async () => { const r = await api("PUT", "/api/admin/settings", body); Object.assign(s, r.settings); setMsg(msg, r.changed.length ? "Saved: " + r.changed.join(", ") + ". Applies from the next cycle; users' own limits are re-clamped to the new caps." : "No changes.", true); });

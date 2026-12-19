@@ -25,6 +25,20 @@ storage/     SQLite (WAL): users, trades, audit, verdicts, equity, control state
 Claude only ever sees anonymised, aggregate data (market snapshot, aggregate open positions, an anonymised journal). It has
 no account tool and cannot see who holds what.
 
+## AI mode: switch between free testing and paid Claude
+
+The superadmin picks the AI mode in the console (**Overview** has a one-click switch; no restart needed):
+
+| Mode | Cost | What happens |
+|---|---|---|
+| **Test AI: simple rules** (default) | free | no Claude calls; a plain trend rule proposes trades, so practice accounts show the whole flow |
+| **Test AI: always hold** | free | no Claude calls and no new trades; for checking logins, accounts and screens |
+| **Claude** | paid API usage | real analysis; needs `ANTHROPIC_API_KEY` in `.env` |
+
+Every proposal, test or Claude, goes through the same risk gate, sizing and bracket orders. **Real-money accounts only trade in
+Claude mode.** Users see a "Test mode" banner whenever Claude is off. In Claude mode you can pick cheaper models (for example
+`claude-haiku-5-5` for analysis) under **System settings**; model changes also apply live.
+
 ## First run
 
 ```bash
@@ -32,7 +46,7 @@ python -m venv .venv && source .venv/bin/activate
 pip install -e ".[dev]"
 cp .env.example .env
 python main.py --generate-key          # paste the output into APP_ENCRYPTION_KEY
-# fill in ANTHROPIC_API_KEY and the shared market-data OANDA_DATA_* (a practice account is fine)
+# fill in the shared market-data OANDA_DATA_* (a practice account is fine); ANTHROPIC_API_KEY is optional while testing
 python main.py --create-superadmin you@example.com
 python main.py                         # then open http://127.0.0.1:8080
 ```
@@ -45,8 +59,8 @@ saving). **System settings** edits the caps every user is held to.
 
 | Where | What |
 |---|---|
-| `.env` (server) | secrets and infrastructure: Anthropic key, encryption key, market-data feed, Telegram bot token, web host/port, `LIVE_TRADING_ARMED` |
-| Superadmin console (DB) | risk caps (per trade, daily, weekly, open positions, confidence floor), pairs, timeframe, data-age and news limits, Claude models, "allow live" |
+| `.env` (server) | secrets and infrastructure: Anthropic key (optional while testing), encryption key, market-data feed, Telegram bot token, web host/port, `LIVE_TRADING_ARMED` |
+| Superadmin console (DB) | risk caps (per trade, daily, weekly, open positions, confidence floor), pairs, timeframe, data-age and news limits, AI mode, Claude models, "allow live" |
 | User settings (DB) | the user's own, stricter limits; OANDA connection; Telegram link; password |
 
 Limits are enforced twice: the API rejects a user value above a cap, and the orchestrator clamps again at trade time
@@ -60,8 +74,9 @@ Limits are enforced twice: the API rejects a user value above a cap, and the orc
 - System: superadmin **Emergency kill** (typed confirmation) flattens every account and locks everything; `python main.py --reset-kill` or the console clears it.
 - Claude errors, timeouts or invalid output → **HOLD**. Claude can never place an order; only a gate-approved proposal can.
 
-## Live (real-money) trading is three separate switches
+## Live (real-money) trading needs all of these
 
+0. the AI mode is set to **Claude** (the test AI never trades real money),
 1. `LIVE_TRADING_ARMED=YES_I_UNDERSTAND` in the server environment,
 2. the superadmin ticks **Allow live accounts** (typed confirmation),
 3. each user types `YES_I_UNDERSTAND` when connecting a live account.

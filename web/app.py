@@ -90,6 +90,7 @@ def create_app(
     public_base_url: str = "http://127.0.0.1:8080",
     live_armed: bool = False,
     telegram_bot_name: str | None = None,
+    claude_key_configured: bool = False,
     clock: Callable[[], float] = time.monotonic,
 ) -> Flask:
     app = Flask(__name__)
@@ -270,13 +271,16 @@ def create_app(
             "csrf": s["csrf"],
             "broker": repo.get_broker(s["user_id"]),
             "settings": settings_payload(s["user_id"]),
-            "live_available": bool(live_armed and system.allow_live),
+            "live_available": bool(live_armed and system.allow_live and system.ai_mode == "claude"),
+            "ai_mode": system.ai_mode,
         })
 
     @app.get("/api/me/summary")
     @auth()
     def my_summary() -> Response:
-        return jsonify(build_user_summary(db_path, g.uid))
+        out = build_user_summary(db_path, g.uid)
+        out["ai_mode"] = repo.get_system_settings().ai_mode
+        return jsonify(out)
 
     @app.put("/api/me/settings")
     @auth()
@@ -327,7 +331,7 @@ def create_app(
             return err("That doesn't look like an OANDA API token.", 422)
         if env == "live":
             system = repo.get_system_settings()
-            if not (live_armed and system.allow_live):
+            if not (live_armed and system.allow_live and system.ai_mode == "claude"):
                 return err("Live trading is not enabled on this system. Connect a practice account.", 403)
             if body.get("acknowledge") != LIVE_ACK:
                 return err(f"Type {LIVE_ACK} to confirm you understand the risk of trading real money.", 422)
@@ -409,13 +413,14 @@ def create_app(
     def admin_overview() -> Response:
         data = build_admin_overview(db_path, repo.list_users(), brokers_by_user())
         data["live_armed"] = live_armed
+        data["claude_key_configured"] = claude_key_configured
         data["settings"] = repo.get_system_settings().model_dump()
         return jsonify(data)
 
     @app.get("/api/admin/settings")
     @auth("superadmin")
     def admin_get_settings() -> Response:
-        return jsonify({"settings": repo.get_system_settings().model_dump(), "live_armed": live_armed})
+        return jsonify({"settings": repo.get_system_settings().model_dump(), "live_armed": live_armed, "claude_key_configured": claude_key_configured})
 
     @app.put("/api/admin/settings")
     @auth("superadmin")
@@ -427,6 +432,10 @@ def create_app(
             new = SystemSettings(**merged)
         except ValidationError as e:
             return err("Invalid value: " + "; ".join(f"{'.'.join(map(str, x['loc']))}: {x['msg']}" for x in e.errors()), 422)
+        if new.ai_mode != "claude" and new.allow_live:
+            return err("Allow live accounts needs the AI mode set to Claude. Turn off live first or choose Claude.", 422)
+        if new.ai_mode == "claude" and not claude_key_configured:
+            return err("Claude mode needs ANTHROPIC_API_KEY in the server's .env (then restart). Stay on a test mode until then.", 422)
         if new.allow_live and not live_armed:
             return err("Live trading must first be armed in the server environment (LIVE_TRADING_ARMED).", 422)
         if new.allow_live and not current["allow_live"] and body.get("confirm_live") != LIVE_ACK:

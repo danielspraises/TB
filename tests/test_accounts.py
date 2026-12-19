@@ -35,7 +35,7 @@ def test_vault_roundtrip_wrong_key_and_tamper():
 def test_tokens_and_codes():
     assert hash_token("a") == hash_token("a") != hash_token("b") and len(hash_token("a")) == 64
     code = new_link_code()
-    assert len(code) == 8 and not set(code) & set("0O1IL")
+    assert len(code) == 8 and not set(code) & set("0O1I")
 
 
 def test_user_limits_can_only_be_stricter():

@@ -125,12 +125,12 @@ class Orchestrator:
         return self._controls[user_id]
 
     def live_allowed(self, settings: SystemSettings) -> bool:
-        return self.live_armed and settings.allow_live
+        return self.live_armed and settings.allow_live and settings.ai_mode == "claude"  # never real money on the test AI
 
     async def _runtime(self, row: dict, settings: SystemSettings, ignore_live_gate: bool = False) -> UserRuntime | None:
         uid = row["user_id"]
         if row["env"] == "live" and not ignore_live_gate and not self.live_allowed(settings):
-            await asyncio.to_thread(self.repo.set_broker_status, uid, "blocked", "live trading is not enabled by the administrator")
+            await asyncio.to_thread(self.repo.set_broker_status, uid, "blocked", "live trading is not enabled (administrator setting, or the AI is in test mode)")
             return None
         cached = self._runtimes.get(uid)
         if cached and cached.fingerprint == row["broker_updated_at"]:
@@ -481,7 +481,7 @@ class Orchestrator:
         """Check credentials by asking the broker for the account summary. Raises on failure."""
         settings = await self.system_settings()
         if env == "live" and not self.live_allowed(settings):
-            raise PermissionError("live trading is not enabled on this system")
+            raise PermissionError("live trading is not enabled on this system (it needs the real Claude AI mode)")
         broker = self.broker_factory(env, account_id, token)
         try:
             return await broker.get_account_summary()

@@ -40,6 +40,7 @@ a { color: var(--accent); }
 .card + .card { margin-top: 1rem; }
 .grid { display: grid; gap: .75rem; }
 .kpis { grid-template-columns: repeat(4, 1fr); margin-bottom: 1rem; }
+.card + .kpis { margin-top: 1rem; }
 .kpi { background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius); padding: .8rem 1rem; min-width: 0; }
 .kpi .label { color: var(--muted); font-size: .78rem; }
 .kpi .value { font-size: 1.5rem; font-weight: 650; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
@@ -104,4 +105,13 @@ dialog::backdrop { background: rgba(0,0,0,.5); }
   .two, .formgrid { grid-template-columns: 1fr; }
   th, td { padding: .45rem .4rem; }
   .hide-sm { display: none; }
+  .topbar .btn { white-space: nowrap; }
+  table.stack thead { display: none; }
+  table.stack, table.stack tbody, table.stack tr, table.stack td { display: block; width: 100%; }
+  table.stack tr { padding: .6rem 0; border-bottom: 1px solid var(--line); }
+  table.stack tr:last-child { border-bottom: 0; }
+  table.stack td { border: 0; padding: .15rem 0; display: flex; justify-content: space-between; gap: 1rem; text-align: right; }
+  table.stack td[data-label]:not([data-label=""])::before { content: attr(data-label); color: var(--muted); text-align: left; }
+  table.stack td.first { text-align: left; display: block; font-weight: 600; }
+  table.stack td.acts { display: block; padding-top: .4rem; text-align: left; }
 }

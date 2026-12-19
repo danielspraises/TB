@@ -42,7 +42,7 @@ def create_superadmin(repo: AccountsRepo, email: str, password: str) -> str:
 
 
 async def run(settings) -> int:
-    from agent.claude_client import ClaudeClient
+    from agent.router import AIRouter
     from agent.tools import JsonFeedCalendar, StubCalendar
     from brokers.oanda_adapter import OandaAdapter
     from comms.telegram_bot import TelegramGateway
@@ -59,13 +59,8 @@ async def run(settings) -> int:
     if repo.count_superadmins() == 0:
         log.warning("No superadmin exists yet. Run:  python main.py --create-superadmin you@example.com")
 
-    sys_settings = repo.get_system_settings()
-    claude = ClaudeClient(
-        api_key=settings.anthropic_api_key.get_secret_value(),
-        model_analysis=sys_settings.claude_model_analysis,
-        model_light=sys_settings.claude_model_light,
-        total_timeout_s=sys_settings.claude_total_timeout_s,
-    )
+    claude = AIRouter(repo.get_system_settings, settings.anthropic_api_key.get_secret_value())
+    log.info("AI mode: %s (Anthropic key %s)", repo.get_system_settings().ai_mode, "set" if claude.key_configured else "not set")
     live_armed = settings.live_armed
     market = OandaAdapter(settings.oanda_data_token.get_secret_value(), settings.oanda_data_account_id, env=settings.oanda_data_env, live_armed=live_armed)
 
@@ -86,7 +81,7 @@ async def run(settings) -> int:
         log.warning("TELEGRAM_BOT_TOKEN not set: no Telegram alerts or commands")
 
     flask_app = create_app(repo, vault, Bridge(loop), orch, settings.database_path, cookie_secure=settings.cookie_secure,
-                           public_base_url=settings.public_base_url, live_armed=live_armed, telegram_bot_name=settings.telegram_bot_name or None)
+                           public_base_url=settings.public_base_url, live_armed=live_armed, telegram_bot_name=settings.telegram_bot_name or None, claude_key_configured=claude.key_configured)
     from werkzeug.serving import make_server
 
     server = make_server(settings.web_host, settings.web_port, flask_app, threaded=True)

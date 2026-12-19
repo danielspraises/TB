@@ -160,7 +160,7 @@ def test_live_flow_when_armed_and_allowed(tmp_path):
     path = str(tmp_path / "l.db")
     orch, repo, db, claude, users, brokers, vault = asyncio.run_coroutine_threadsafe(build(path, n_users=1, live_armed=True), loop).result()
     from accounts.settings_models import SystemSettings
-    repo.set_system_settings(SystemSettings(allow_live=True))
+    repo.set_system_settings(SystemSettings(allow_live=True, ai_mode="claude"))
     app = create_app(repo, vault, Bridge(loop), orch, path, live_armed=True)
     c, h, _ = login(app, "u0@x.com")
     body = {"env": "live", "account_id": ACCT, "token": GOOD_TOKEN}
