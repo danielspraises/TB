@@ -130,16 +130,22 @@ class AccountsRepo:
             c.execute("DELETE FROM sessions WHERE user_id=? AND token_hash IS NOT ?", (user_id, keep))
 
     # ------------------------------------------------------------------ broker accounts
-    def upsert_broker(self, user_id: int, env: str, oanda_account_id: str, token_enc: str, currency: str | None) -> None:
+    def upsert_broker(self, user_id: int, env: str, oanda_account_id: str, token_enc: str, currency: str | None, broker: str = "oanda") -> None:
+        """`oanda_account_id` is the broker's account id for any broker (column name kept from v1)."""
         with self._conn() as c:
             c.execute(
-                "INSERT INTO broker_accounts (user_id, env, oanda_account_id, token_enc, currency, status, last_error, updated_at) VALUES (?,?,?,?,?, 'ok', NULL, ?) "
-                "ON CONFLICT(user_id) DO UPDATE SET env=excluded.env, oanda_account_id=excluded.oanda_account_id, token_enc=excluded.token_enc, currency=excluded.currency, status='ok', last_error=NULL, updated_at=excluded.updated_at",
-                (user_id, env, oanda_account_id, token_enc, currency, iso(_now())),
+                "INSERT INTO broker_accounts (user_id, env, oanda_account_id, token_enc, currency, status, last_error, updated_at, broker) VALUES (?,?,?,?,?, 'ok', NULL, ?, ?) "
+                "ON CONFLICT(user_id) DO UPDATE SET env=excluded.env, oanda_account_id=excluded.oanda_account_id, token_enc=excluded.token_enc, currency=excluded.currency, status='ok', last_error=NULL, updated_at=excluded.updated_at, broker=excluded.broker",
+                (user_id, env, oanda_account_id, token_enc, currency, iso(_now()), broker),
             )
 
+    def update_broker_secret(self, user_id: int, token_enc: str) -> None:
+        """Store refreshed credentials. Deliberately leaves updated_at alone so the live connection isn't rebuilt."""
+        with self._conn() as c:
+            c.execute("UPDATE broker_accounts SET token_enc=? WHERE user_id=?", (token_enc, user_id))
+
     def get_broker(self, user_id: int, include_token: bool = False) -> dict | None:
-        cols = "*" if include_token else "user_id, env, oanda_account_id, currency, status, last_error, updated_at"
+        cols = "*" if include_token else "user_id, broker, env, oanda_account_id, currency, status, last_error, updated_at"
         with self._conn() as c:
             return _row(c.execute(f"SELECT {cols} FROM broker_accounts WHERE user_id=?", (user_id,)).fetchone())
 
@@ -155,7 +161,7 @@ class AccountsRepo:
         """Active users with a connected broker. Includes the encrypted token for the orchestrator."""
         with self._conn() as c:
             rows = c.execute(
-                "SELECT u.id AS user_id, u.email, u.display_name, u.role, u.telegram_chat_id, b.env, b.oanda_account_id, b.token_enc, b.currency, b.status, b.updated_at AS broker_updated_at "
+                "SELECT u.id AS user_id, u.email, u.display_name, u.role, u.telegram_chat_id, b.broker, b.env, b.oanda_account_id, b.token_enc, b.currency, b.status, b.updated_at AS broker_updated_at "
                 "FROM users u JOIN broker_accounts b ON b.user_id = u.id WHERE u.status='active' ORDER BY u.id"
             ).fetchall()
         return [dict(r) for r in rows]

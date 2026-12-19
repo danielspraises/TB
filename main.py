@@ -4,6 +4,7 @@
     python main.py --generate-key           print a new APP_ENCRYPTION_KEY and exit
     python main.py --create-superadmin EMAIL  create/promote the first superadmin (prompts for a password)
     python main.py --reset-kill             clear the SYSTEM kill-switch (manual action) and exit
+    python main.py --ctrader-token          log in to cTrader once to create the shared market-data feed login
 
 Analysis runs once per pair for all users; every user's order passes through that user's own hard
 risk gate (see core/orchestrator.py).
@@ -19,6 +20,8 @@ import signal
 import sys
 import threading
 from datetime import datetime, timezone
+from types import SimpleNamespace
+from urllib.parse import parse_qs, urlparse
 
 from accounts.repo import AccountsRepo
 from accounts.security import TokenVault, hash_password, validate_email, validate_password
@@ -41,10 +44,69 @@ def create_superadmin(repo: AccountsRepo, email: str, password: str) -> str:
     return "created"
 
 
+def _ctrader_service(settings):
+    if not settings.ctrader_configured:
+        return None
+    from brokers.ctrader_service import CTraderService
+
+    return CTraderService(settings.ctrader_client_id, settings.ctrader_client_secret.get_secret_value(), settings.ctrader_redirect_uri)
+
+
+def _feed_config(settings) -> SimpleNamespace:
+    return SimpleNamespace(
+        data_broker=settings.data_broker, oanda_data_token=settings.oanda_data_token.get_secret_value(), oanda_data_account_id=settings.oanda_data_account_id, oanda_data_env=settings.oanda_data_env,
+        ctrader_data_access_token=settings.ctrader_data_access_token.get_secret_value(), ctrader_data_refresh_token=settings.ctrader_data_refresh_token.get_secret_value(),
+        ctrader_data_account_id=settings.ctrader_data_account_id, ctrader_data_env=settings.ctrader_data_env)
+
+
+def _feed_token_path(settings) -> str:
+    from pathlib import Path
+
+    return str(Path(settings.database_path).with_name("ctrader_feed_tokens.enc"))
+
+
+def parse_auth_code(text: str) -> str:
+    """Accepts the bare code or the whole redirect URL the browser ended up on."""
+    text = text.strip()
+    if "code=" in text:
+        q = parse_qs(urlparse(text).query)
+        return (q.get("code") or [""])[0]
+    return text
+
+
+async def ctrader_token_wizard(settings, ask=input, out=print) -> int:
+    """One-time login that creates the shared market-data feed (a cTrader demo account is fine)."""
+    from brokers.factory import EncryptedFile
+
+    svc = _ctrader_service(settings)
+    if svc is None:
+        out("Set CTRADER_CLIENT_ID and CTRADER_CLIENT_SECRET in .env first (see README, 'cTrader').")
+        return 1
+    out("1) Open this address, sign in with your cTrader ID and press Allow access:\n\n   " + svc.auth_url("cli") + "\n")
+    out("2) Your browser then lands on a page that may show an error - that is fine. Copy the WHOLE address from the browser bar and paste it here.")
+    code = parse_auth_code(ask("Address (or code): "))
+    if not code:
+        out("No code found.")
+        return 1
+    tokens = await svc.exchange(code)
+    accounts = await svc.list_accounts(tokens.access_token)
+    if not accounts:
+        out("That login has no trading accounts. Create a demo account in cTrader first.")
+        return 1
+    for i, a in enumerate(accounts, 1):
+        out(f"  {i}) {a['env']:<8} account {a['account_id']}  login {a['login']}  {a['broker']}")
+    choice = accounts[int(ask("Which one should supply prices? (number, a demo account is fine): ").strip()) - 1]
+    vault = TokenVault(settings.app_encryption_key.get_secret_value())
+    EncryptedFile(_feed_token_path(settings), vault).save(tokens.to_json())
+    out("\nSaved (encrypted). Put these lines in .env:\n")
+    out(f"DATA_BROKER=ctrader\nCTRADER_DATA_ACCOUNT_ID={choice['account_id']}\nCTRADER_DATA_ENV={choice['env']}")
+    return 0
+
+
 async def run(settings) -> int:
     from agent.router import AIRouter
     from agent.tools import JsonFeedCalendar, StubCalendar
-    from brokers.oanda_adapter import OandaAdapter
+    from brokers.factory import EncryptedFile, build_market_feed, make_broker_factory
     from comms.telegram_bot import TelegramGateway
     from config import load_pairs
     from core.orchestrator import Orchestrator
@@ -62,10 +124,9 @@ async def run(settings) -> int:
     claude = AIRouter(repo.get_system_settings, settings.anthropic_api_key.get_secret_value())
     log.info("AI mode: %s (Anthropic key %s)", repo.get_system_settings().ai_mode, "set" if claude.key_configured else "not set")
     live_armed = settings.live_armed
-    market = OandaAdapter(settings.oanda_data_token.get_secret_value(), settings.oanda_data_account_id, env=settings.oanda_data_env, live_armed=live_armed)
-
-    def broker_factory(env: str, account_id: str, token: str):
-        return OandaAdapter(token, account_id, env=env, live_armed=live_armed)
+    ctrader = _ctrader_service(settings)
+    market = build_market_feed(_feed_config(settings), vault, ctrader, EncryptedFile(_feed_token_path(settings), vault), live_armed)
+    broker_factory = make_broker_factory(live_armed, ctrader)
 
     calendar = JsonFeedCalendar(settings.econ_calendar_url) if settings.econ_calendar_url else StubCalendar()
     orch = Orchestrator(db=db, repo=repo, vault=vault, claude=claude, market_broker=market, all_pairs=load_pairs(settings.pairs_file),
@@ -81,7 +142,7 @@ async def run(settings) -> int:
         log.warning("TELEGRAM_BOT_TOKEN not set: no Telegram alerts or commands")
 
     flask_app = create_app(repo, vault, Bridge(loop), orch, settings.database_path, cookie_secure=settings.cookie_secure,
-                           public_base_url=settings.public_base_url, live_armed=live_armed, telegram_bot_name=settings.telegram_bot_name or None, claude_key_configured=claude.key_configured)
+                           public_base_url=settings.public_base_url, live_armed=live_armed, telegram_bot_name=settings.telegram_bot_name or None, claude_key_configured=claude.key_configured, ctrader=ctrader)
     from werkzeug.serving import make_server
 
     server = make_server(settings.web_host, settings.web_port, flask_app, threaded=True)
@@ -124,6 +185,7 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--generate-key", action="store_true")
     ap.add_argument("--create-superadmin", metavar="EMAIL")
     ap.add_argument("--reset-kill", action="store_true")
+    ap.add_argument("--ctrader-token", action="store_true")
     args = ap.parse_args(argv)
 
     if args.generate_key:
@@ -147,6 +209,9 @@ def main(argv: list[str] | None = None) -> int:
             print(e, file=sys.stderr)
             return 1
         return 0
+
+    if args.ctrader_token:
+        return asyncio.run(ctrader_token_wizard(settings))
 
     if args.reset_kill:
         async def _reset() -> None:

@@ -38,7 +38,9 @@ from storage.db import ControlState, Database, UserDb, next_utc_midnight
 
 log = logging.getLogger("fx-agent.orchestrator")
 
-BrokerFactory = Callable[[str, str, str], BrokerInterface]  # (env, oanda_account_id, token) -> broker
+# (broker, env, account_id, secret, on_secret) -> broker. `secret` is the decrypted credential string (an API token for OANDA, a JSON
+# token set for cTrader). `on_secret` is an async callback a broker calls when it refreshed its credentials and they must be re-saved.
+BrokerFactory = Callable[..., BrokerInterface]
 MAX_CONCURRENT_USERS = 5
 
 
@@ -136,8 +138,12 @@ class Orchestrator:
         if cached and cached.fingerprint == row["broker_updated_at"]:
             return cached
         try:
-            token = self.vault.decrypt(row["token_enc"])
-            broker = self.broker_factory(row["env"], row["oanda_account_id"], token)
+            secret = self.vault.decrypt(row["token_enc"])
+
+            async def on_secret(new_secret: str, _uid=uid) -> None:
+                await asyncio.to_thread(self.repo.update_broker_secret, _uid, self.vault.encrypt(new_secret))
+
+            broker = self.broker_factory(row.get("broker", "oanda"), row["env"], row["oanda_account_id"], secret, on_secret)
         except (VaultError, Exception) as exc:  # noqa: BLE001
             log.error("cannot build broker for user %s: %s", uid, exc)
             await asyncio.to_thread(self.repo.set_broker_status, uid, "error", str(exc))
@@ -477,12 +483,12 @@ class Orchestrator:
         ok, msg = await self.system_control.resume(self.clock())
         return msg
 
-    async def verify_broker(self, env: str, account_id: str, token: str):
+    async def verify_broker(self, broker_name: str, env: str, account_id: str, secret: str):
         """Check credentials by asking the broker for the account summary. Raises on failure."""
         settings = await self.system_settings()
         if env == "live" and not self.live_allowed(settings):
             raise PermissionError("live trading is not enabled on this system (it needs the real Claude AI mode)")
-        broker = self.broker_factory(env, account_id, token)
+        broker = self.broker_factory(broker_name, env, account_id, secret, None)
         try:
             return await broker.get_account_summary()
         finally:
@@ -493,7 +499,7 @@ class Orchestrator:
         rt = await self.runtime_for_user(user_id, ignore_live_gate=True)
         control = await self.control_for(user_id)
         if rt is None:
-            return f"State: {self.label_for(control)}\nNo broker is connected. Connect your OANDA account in the web app."
+            return f"State: {self.label_for(control)}\nNo broker is connected. Connect your trading account in the web app."
         acct = await rt.broker.get_account_summary()
         trades = await rt.broker.get_open_trades()
         day, _ = await rt.control.roll_periods(acct.equity, self.clock())
@@ -511,7 +517,7 @@ class Orchestrator:
     async def chat(self, user_id: int, text: str, history: list[dict]) -> str:
         rt = await self.runtime_for_user(user_id, ignore_live_gate=True)
         if rt is None:
-            return "Connect your OANDA account in the web app first, then I can look at your account."
+            return "Connect your trading account in the web app first, then I can look at your account."
         settings = await self.system_settings()
         executor = ToolExecutor(rt.broker, rt.udb, self.pairs_for(settings), self.calendar, rt.control)  # this user's data only, read-only tools
         result = await self.claude.chat(text, history, executor)

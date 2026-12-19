@@ -1,11 +1,11 @@
 # fx-ai-agent
 
-A multi-user, autonomous Forex trading service for **OANDA v20** (practice by default).
+A multi-user, autonomous Forex trading service. Brokers: **cTrader** (Open API, free, works from Nigeria) and **OANDA v20**; MetaTrader 5 via MetaApi is planned. Practice by default.
 A deterministic quant engine builds the market picture, **Claude proposes** a trade, and a **hard, non-LLM risk gate**
 decides — separately for every user's account — whether anything reaches the broker.
 
 - **Superadmin** configures the system in a web console (risk caps, pairs, models, live permission) and invites users. No code edits.
-- **Users** are invite-only. Each connects their own OANDA account, sees only their own dashboard, can pause/flatten, and sets their own risk limits **within the superadmin's caps**.
+- **Users** are invite-only. Each connects their own trading account (cTrader or OANDA), sees only their own dashboard, can pause/flatten, and sets their own risk limits **within the superadmin's caps**.
 - **One shared Claude analysis per pair** (cost does not grow with users); every user's order is sized and gated against that user's own equity, limits, positions and loss locks.
 - **Telegram**: each user links their own chat (`/status /pause /resume /flatten`, plain-language Q&A). The superadmin's chat also gets system alerts and the global `/kill`.
 
@@ -52,8 +52,22 @@ python main.py                         # then open http://127.0.0.1:8080
 ```
 
 As superadmin: **Overview & users → Invite a user** gives you a one-time link (valid 72 h). The user opens it, picks a
-password, then connects their OANDA account in **Settings** (account ID + API token; the server verifies the token before
+password, then connects their trading account in **Settings** (cTrader: *Connect with cTrader* sign-in; OANDA: account ID + API token; the server verifies the connection before
 saving). **System settings** edits the caps every user is held to.
+
+## cTrader setup (superadmin, once)
+
+1. Make a cTrader ID and a **demo** account with a cTrader broker that accepts your country (any cTrader broker's "open demo" page).
+2. At the Spotware **Open API** site register an application: redirect URI = `PUBLIC_BASE_URL/api/ctrader/callback`
+   (e.g. `http://127.0.0.1:8080/api/ctrader/callback`). Put the Client ID / Secret in `.env` (`CTRADER_CLIENT_ID`, `CTRADER_CLIENT_SECRET`). Keep the secret private.
+3. `pip install -e ".[ctrader]"` (installs Spotware's `ctrader-open-api` for the message definitions).
+4. Price feed: set `DATA_BROKER=ctrader`, run `python main.py --ctrader-token`, follow the prompts and paste the lines it prints into `.env`.
+   (If you have an OANDA data account instead, leave `DATA_BROKER=oanda` and fill `OANDA_DATA_*`.)
+5. Users then press **Connect with cTrader** in Settings, sign in on cTrader's page and choose a demo or live account.
+   Their cTrader password is never seen by this server; the access/refresh tokens are stored encrypted and refreshed automatically.
+
+Stop-loss and take-profit are stored at the broker, so open trades stay protected if this server is down. Run the server on an
+always-on Linux machine for live use.
 
 ## What lives where
 
@@ -104,7 +118,7 @@ pytest -q        # indicators, risk gate, broker adapter, reconciler, storage, C
 ```
 
 All broker, Claude and Telegram calls are faked in tests. **Not yet exercised against the real services**: the Anthropic
-API, OANDA (practice), `python-telegram-bot`, APScheduler and `pydantic-settings` wiring in `main.py`. Do an end-to-end
+API, OANDA (practice), cTrader Open API (message field names and the OAuth URLs were written from documentation memory and are isolated in `brokers/ctrader_messages.py`, `ctrader_auth.py`; test on a demo account first), `python-telegram-bot`, APScheduler and `pydantic-settings` wiring in `main.py`. Do an end-to-end
 practice run with one real user before inviting others.
 
 ## Known limits

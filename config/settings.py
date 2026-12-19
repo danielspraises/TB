@@ -26,9 +26,19 @@ class Settings(BaseSettings):
     app_encryption_key: SecretStr
 
     # Shared market-data feed (one OANDA account; read-only use, practice is fine)
-    oanda_data_token: SecretStr
-    oanda_data_account_id: str
+    data_broker: Literal["oanda", "ctrader"] = "oanda"
+    oanda_data_token: SecretStr = SecretStr("")
+    oanda_data_account_id: str = ""
     oanda_data_env: Literal["practice", "live"] = "practice"
+
+    # cTrader Open API app (registered by the superadmin at the Spotware Open API site) - also used for users' "Connect with cTrader"
+    ctrader_client_id: str = ""
+    ctrader_client_secret: SecretStr = SecretStr("")
+    # data feed login when DATA_BROKER=ctrader (create with:  python main.py --ctrader-token)
+    ctrader_data_access_token: SecretStr = SecretStr("")
+    ctrader_data_refresh_token: SecretStr = SecretStr("")
+    ctrader_data_account_id: str = ""
+    ctrader_data_env: Literal["practice", "live"] = "practice"
 
     telegram_bot_token: SecretStr = SecretStr("")
     telegram_bot_name: str = ""
@@ -48,6 +58,14 @@ class Settings(BaseSettings):
     econ_calendar_url: str = ""
     reconcile_interval_seconds: int = Field(default=60, ge=10)
     log_level: str = "INFO"
+
+    @property
+    def ctrader_configured(self) -> bool:
+        return bool(self.ctrader_client_id and self.ctrader_client_secret.get_secret_value())
+
+    @property
+    def ctrader_redirect_uri(self) -> str:
+        return self.public_base_url.rstrip("/") + "/api/ctrader/callback"
 
     @property
     def live_armed(self) -> bool:

@@ -121,8 +121,17 @@ def open_connection(path: str) -> sqlite3.Connection:
     conn.execute("PRAGMA busy_timeout=5000")
     conn.execute("PRAGMA foreign_keys=ON")
     conn.executescript(SCHEMA)
+    _migrate(conn)
     conn.commit()
     return conn
+
+
+def _migrate(conn: sqlite3.Connection) -> None:
+    """Small forward-only migrations for databases created by earlier versions."""
+    cols = {r["name"] for r in conn.execute("PRAGMA table_info(broker_accounts)")}
+    if "broker" not in cols:
+        # `oanda_account_id` now holds the broker's account id whatever the broker is (kept to avoid a table rebuild)
+        conn.execute("ALTER TABLE broker_accounts ADD COLUMN broker TEXT NOT NULL DEFAULT 'oanda'")
 
 
 class Database:

@@ -77,6 +77,8 @@ async function guarded(btn, msgEl, fn) {
 const NAV_USER = [["#/", "Dashboard"], ["#/settings", "Settings"]];
 const NAV_ADMIN = [["#/admin", "Overview & users"], ["#/admin/settings", "System settings"], ["#/admin/audit", "Audit log"]];
 const current = () => location.hash || "#/";
+const BROKER_NAMES = { oanda: "OANDA", ctrader: "cTrader" };
+const brokerName = (b) => BROKER_NAMES[b && b.broker] || "Broker";
 
 function shell(content) {
   const cur = current();
@@ -166,7 +168,7 @@ function bannerFor(sum, broker) {
   if (b.state === "KILLED") return h("div", { class: "banner bad", role: "status" }, h("strong", {}, b.scope === "system" ? "Stopped by the administrator" : "Kill-switch active"), h("span", {}, (b.reason || "Trading is locked.") + " Positions were closed. An administrator must reset this before trading can resume."));
   if (b.state === "PAUSED") return h("div", { class: "banner warn", role: "status" }, h("strong", {}, "Paused — no new trades"), h("span", {}, (b.reason || "") + (b.paused_until ? ` Resumes automatically ${when(b.paused_until)}.` : "") + " Open trades keep their stop-loss and take-profit."));
   if (b.state === "UNKNOWN") return h("div", { class: "banner info", role: "status" }, h("strong", {}, "Waiting for the first account snapshot"), h("span", {}, "The agent hasn't reported on your account yet. This usually takes a minute after connecting."));
-  if (broker.status !== "ok") return h("div", { class: "banner bad", role: "status" }, h("strong", {}, "Trading account problem"), h("span", {}, broker.last_error || "Your OANDA connection needs attention. Reconnect it in Settings."));
+  if (broker.status !== "ok") return h("div", { class: "banner bad", role: "status" }, h("strong", {}, "Trading account problem"), h("span", {}, broker.last_error || "Your trading account connection needs attention. Reconnect it in Settings."));
   return null;
 }
 
@@ -208,9 +210,9 @@ async function dashboardView() {
     try { sum = await api("GET", "/api/me/summary"); } catch (e) { target.replaceChildren(h("p", { class: "bad" }, e.message)); return; }
     const cur = sum.account && sum.account.currency;
     const eff = ME.settings.effective;
-    const parts = [h("div", { class: "pagehead" }, h("div", {}, h("h1", {}, "Dashboard"), h("div", { class: "muted small" }, broker ? `${broker.env === "live" ? "LIVE" : "Practice"} account ${broker.oanda_account_id} · updated ${ago(sum.account && sum.account.ts)}` : "No trading account connected")), controls(sum, broker))];
+    const parts = [h("div", { class: "pagehead" }, h("div", {}, h("h1", {}, "Dashboard"), h("div", { class: "muted small" }, broker ? `${brokerName(broker)} · ${broker.env === "live" ? "LIVE" : "Practice"} account ${broker.oanda_account_id} · updated ${ago(sum.account && sum.account.ts)}` : "No trading account connected")), controls(sum, broker))];
     if (!broker) {
-      parts.push(h("div", { class: "card" }, h("h2", {}, "Connect your trading account"), h("p", { class: "muted" }, "Add your OANDA account ID and API token to let the agent trade for you within your risk limits. Start with a practice account."), h("a", { class: "btn primary", href: "#/settings" }, "Connect OANDA")));
+      parts.push(h("div", { class: "card" }, h("h2", {}, "Connect your trading account"), h("p", { class: "muted" }, "Link your cTrader or OANDA account to let the agent trade for you within your risk limits. Start with a practice account."), h("a", { class: "btn primary", href: "#/settings" }, "Connect account")));
       target.replaceChildren(...parts.filter(Boolean)); return;
     }
     if (sum.ai_mode && sum.ai_mode !== "claude") parts.push(h("div", { class: "banner info", role: "status" }, h("strong", {}, "Test mode: Claude is switched off"), h("span", {}, "Decisions here come from a simple built-in test rule, not real AI analysis. Only practice accounts trade in this mode.")));
@@ -281,27 +283,38 @@ function settingsView() {
 
   // broker
   const b = ME.broker;
+  const bmsg = h("div", { class: "msg", role: "status" });
+  const kind = h("select", { id: "b_kind" }, h("option", { value: "ctrader" }, "cTrader (free)"), h("option", { value: "oanda" }, "OANDA"));
+  if (b && b.broker === "oanda") kind.value = "oanda";
+  const ctBtn = h("button", { class: "btn primary", type: "button", disabled: !ME.ctrader_available, onclick: () => guarded(ctBtn, bmsg, async () => { const r = await api("POST", "/api/me/ctrader/start", {}); location.href = r.url; }) }, b && b.broker === "ctrader" ? "Reconnect with cTrader" : "Connect with cTrader");
+  const ctPanel = h("div", {},
+    h("p", { class: "muted small" }, "You sign in on cTrader's own page and pick the account. We never see your cTrader password. The agent can place and close trades; it can't withdraw funds."),
+    ME.ctrader_available ? null : h("p", { class: "warn small" }, "cTrader isn't set up on this system yet. Ask the administrator."),
+    h("div", { class: "row" }, ctBtn));
   const env = h("select", { id: "b_env" }, h("option", { value: "practice" }, "Practice (demo money)"), ME.live_available ? h("option", { value: "live" }, "Live (real money)") : null);
   const acct = h("input", { type: "text", id: "b_acct", placeholder: "101-001-1234567-001", autocomplete: "off", spellcheck: "false" });
-  const tok = h("input", { type: "password", id: "b_tok", autocomplete: "off", placeholder: b ? "New token (replaces stored)" : "OANDA API token" });
+  const tok = h("input", { type: "password", id: "b_tok", autocomplete: "off", placeholder: b && b.broker === "oanda" ? "New token (replaces stored)" : "OANDA API token" });
   const ack = h("input", { type: "text", id: "b_ack", autocomplete: "off", placeholder: "YES_I_UNDERSTAND" });
   const ackRow = h("div", { hidden: true }, h("label", { for: "b_ack" }, "Live trading uses real money. Type YES_I_UNDERSTAND to confirm"), ack);
   env.onchange = () => { ackRow.hidden = env.value !== "live"; };
-  const bmsg = h("div", { class: "msg", role: "status" });
-  const bbtn = h("button", { class: "btn primary", type: "submit" }, b ? "Replace connection" : "Connect account");
-  const brokerCard = h("form", { class: "card", onsubmit: async (e) => {
+  const bbtn = h("button", { class: "btn primary", type: "submit" }, "Connect account");
+  const oandaPanel = h("form", { onsubmit: async (e) => {
     e.preventDefault();
     await guarded(bbtn, bmsg, async () => {
-      const r = await api("PUT", "/api/me/broker", { env: env.value, account_id: acct.value, token: tok.value, acknowledge: ack.value.trim() });
+      const r = await api("PUT", "/api/me/broker", { broker: "oanda", env: env.value, account_id: acct.value, token: tok.value, acknowledge: ack.value.trim() });
       tok.value = ""; ME.broker = r.broker; setMsg(bmsg, "Connected and verified.", true); setTimeout(() => route(), 700);
     });
-  } }, h("h2", {}, "Trading account (OANDA)"),
-    b ? h("p", {}, h("span", { class: "pill " + (b.status === "ok" ? "good" : "bad") }, b.status === "ok" ? "Connected" : "Needs attention"), " ", `${b.env === "live" ? "Live" : "Practice"} · ${b.oanda_account_id}${b.currency ? " · " + b.currency : ""}`) : h("p", { class: "muted" }, "Not connected. Create an API token in your OANDA account (Manage API Access) and paste it here."),
-    b && b.last_error ? h("p", { class: "bad small" }, b.last_error) : null,
-    h("p", { class: "muted small" }, "Your token is encrypted on the server and is never shown again. The agent can place and close trades; it can't withdraw funds."),
+  } },
+    h("p", { class: "muted small" }, "Create an API token in your OANDA account (Manage API Access) and paste it here. Your token is encrypted on the server and never shown again."),
     h("div", { class: "formgrid" }, h("div", {}, h("label", { for: "b_env" }, "Environment"), env), h("div", {}, h("label", { for: "b_acct" }, "Account ID"), acct)),
-    h("label", { for: "b_tok" }, "API token"), tok, ackRow, h("div", { class: "row", style: "margin-top:1rem" }, bbtn,
-      b ? h("button", { class: "btn ghost-danger", type: "button", onclick: async () => { const ok = await confirmDialog({ title: "Disconnect your account?", body: "The agent will stop trading for you. You must have no open trades.", action: "Disconnect", danger: true }); if (!ok) return; try { await api("DELETE", "/api/me/broker"); ME.broker = null; route(); } catch (e2) { setMsg(bmsg, e2.message); } } }, "Disconnect") : null), bmsg);
+    h("label", { for: "b_tok" }, "API token"), tok, ackRow, h("div", { class: "row", style: "margin-top:1rem" }, bbtn));
+  const showKind = () => { ctPanel.hidden = kind.value !== "ctrader"; oandaPanel.hidden = kind.value !== "oanda"; };
+  kind.onchange = showKind; showKind();
+  const brokerCard = h("div", { class: "card" }, h("h2", {}, "Trading account"),
+    b ? h("p", {}, h("span", { class: "pill " + (b.status === "ok" ? "good" : "bad") }, b.status === "ok" ? "Connected" : "Needs attention"), " ", `${brokerName(b)} · ${b.env === "live" ? "Live" : "Practice"} · ${b.oanda_account_id}${b.currency ? " · " + b.currency : ""}`) : h("p", { class: "muted" }, "Not connected. Choose where your trading account is."),
+    b && b.last_error ? h("p", { class: "bad small" }, b.last_error) : null,
+    h("label", { for: "b_kind" }, b ? "Replace with" : "Broker"), kind, ctPanel, oandaPanel,
+    b ? h("div", { class: "row", style: "margin-top:1rem" }, h("button", { class: "btn ghost-danger", type: "button", onclick: async () => { const ok = await confirmDialog({ title: "Disconnect your account?", body: "The agent will stop trading for you. You must have no open trades.", action: "Disconnect", danger: true }); if (!ok) return; try { await api("DELETE", "/api/me/broker"); ME.broker = null; route(); } catch (e2) { setMsg(bmsg, e2.message); } } }, "Disconnect")) : null, bmsg);
 
   // telegram
   const tmsg = h("div", { class: "msg", role: "status" });
@@ -411,7 +424,7 @@ async function adminSettingsView() {
     e.preventDefault();
     const body = { ai_mode: aiMode.value, analysis_timeframe: tf.value, enabled_pairs: pairs.value.split(",").map((x) => x.trim()).filter(Boolean), claude_model_analysis: m1.value.trim(), claude_model_light: m2.value.trim(), allow_live: live.checked };
     for (const [k] of SYS_FIELDS) body[k] = Number(ins[k].value);
-    if (live.checked && !s.allow_live) { const v = await confirmDialog({ title: "Allow live accounts?", body: "Users will be able to connect real-money OANDA accounts. Be sure you are permitted to operate this for other people.", phrase: "YES_I_UNDERSTAND", danger: true, action: "Allow live" }); if (!v) return; body.confirm_live = "YES_I_UNDERSTAND"; }
+    if (live.checked && !s.allow_live) { const v = await confirmDialog({ title: "Allow live accounts?", body: "Users will be able to connect real-money trading accounts. Be sure you are permitted to operate this for other people.", phrase: "YES_I_UNDERSTAND", danger: true, action: "Allow live" }); if (!v) return; body.confirm_live = "YES_I_UNDERSTAND"; }
     await guarded(btn, msg, async () => { const r = await api("PUT", "/api/admin/settings", body); Object.assign(s, r.settings); setMsg(msg, r.changed.length ? "Saved: " + r.changed.join(", ") + ". Applies from the next cycle; users' own limits are re-clamped to the new caps." : "No changes.", true); });
   } }, h("h2", {}, "Limits and behaviour"), h("p", { class: "muted small" }, "These are hard caps: users can only be stricter. Changes are written to the audit log."), fg,
     h("div", { style: "margin-top:1rem" }, h("label", { for: "s_live" }, live, " Allow live (real-money) accounts"), h("div", { class: "hint" }, d.live_armed ? "The server is armed for live trading." : "Disabled: set LIVE_TRADING_ARMED on the server first.")),
@@ -426,6 +439,34 @@ async function auditView() {
   target.append(h("div", { class: "pagehead" }, h("h1", {}, "Audit log")), h("div", { class: "card" }, d.entries.length ? h("div", { class: "tablewrap" }, h("table", {}, h("thead", {}, h("tr", {}, ...["When", "Who", "Action", "Detail"].map((t) => h("th", {}, t)))), h("tbody", {}, rows))) : h("p", { class: "empty" }, "Nothing recorded yet.")));
 }
 
+/* ---------------------------------------------------------------- cTrader account chooser */
+async function connectCtrader(flag) {
+  const target = h("div"); $app.replaceChildren(shell(target));
+  const head = h("div", { class: "pagehead" }, h("h1", {}, "Connect cTrader"));
+  const msg = h("div", { class: "msg", role: "status" });
+  const retry = h("a", { class: "btn", href: "#/settings" }, "Back to settings");
+  if (flag !== "choose") {
+    target.append(head, h("div", { class: "card" }, h("p", {}, flag === "failed" ? "cTrader didn't accept the sign-in. Nothing was connected." : "That sign-in link expired or was already used."), retry));
+    return;
+  }
+  let data;
+  try { data = await api("GET", "/api/me/ctrader/accounts"); } catch (e) { target.append(head, h("div", { class: "card" }, h("p", { class: "bad" }, e.message), retry)); return; }
+  if (data.expired || !data.accounts.length) { target.append(head, h("div", { class: "card" }, h("p", {}, data.expired ? "The sign-in expired. Start again from Settings." : "That cTrader login has no trading accounts. Create a demo account in cTrader first."), retry)); return; }
+  const sel = h("select", { id: "ct_acct" }, ...data.accounts.map((a) => h("option", { value: a.account_id }, `${a.env === "live" ? "LIVE" : "Demo"} · ${a.account_id}${a.login ? " · login " + a.login : ""}${a.broker ? " · " + a.broker : ""}`)));
+  const ack = h("input", { type: "text", id: "ct_ack", autocomplete: "off", placeholder: "YES_I_UNDERSTAND" });
+  const ackRow = h("div", { hidden: true }, h("label", { for: "ct_ack" }, "Live trading uses real money. Type YES_I_UNDERSTAND to confirm"), ack);
+  const isLive = () => (data.accounts.find((a) => a.account_id === sel.value) || {}).env === "live";
+  sel.onchange = () => { ackRow.hidden = !isLive(); };
+  const btn = h("button", { class: "btn primary", type: "submit" }, "Use this account");
+  target.append(head, h("form", { class: "card", onsubmit: async (e) => {
+    e.preventDefault();
+    await guarded(btn, msg, async () => {
+      const r = await api("PUT", "/api/me/broker", { broker: "ctrader", account_id: sel.value, acknowledge: ack.value.trim() });
+      ME.broker = r.broker; setMsg(msg, "Connected and verified.", true); setTimeout(() => { location.hash = "#/"; }, 700);
+    });
+  } }, h("h2", {}, "Choose the account to trade"), h("p", { class: "muted small" }, "Start with a demo account. You can switch later in Settings."), h("label", { for: "ct_acct" }, "Account"), sel, ackRow, h("div", { class: "row", style: "margin-top:1rem" }, btn, retry), msg));
+}
+
 /* ---------------------------------------------------------------- router */
 async function route() {
   clearInterval(timer);
@@ -437,6 +478,8 @@ async function route() {
   const admin = ME.user.role === "superadmin";
   if (hash === "#/") return dashboardView();
   if (hash === "#/settings") return settingsView();
+  const ct = hash.match(/^#\/connect-ctrader\/(choose|expired|failed)$/);
+  if (ct) return connectCtrader(ct[1]);
   if (hash === "#/admin" && admin) return adminView();
   if (hash === "#/admin/settings" && admin) return adminSettingsView();
   if (hash === "#/admin/audit" && admin) return auditView();

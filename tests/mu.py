@@ -52,7 +52,7 @@ async def build(path: str, n_users: int = 2, claude: FakeClaude | None = None, l
         users.append(uid)
     market = FakeBroker(NOW)
 
-    def factory(env, acct, tok):
+    def factory(broker, env, acct, tok, on_secret=None):
         if tok.startswith("bad"):
             raise RuntimeError("401 unauthorized")
         return brokers.setdefault(tok, FakeBroker(NOW))

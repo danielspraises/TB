@@ -91,6 +91,7 @@ def create_app(
     live_armed: bool = False,
     telegram_bot_name: str | None = None,
     claude_key_configured: bool = False,
+    ctrader: Any | None = None,
     clock: Callable[[], float] = time.monotonic,
 ) -> Flask:
     app = Flask(__name__)
@@ -271,6 +272,7 @@ def create_app(
             "csrf": s["csrf"],
             "broker": repo.get_broker(s["user_id"]),
             "settings": settings_payload(s["user_id"]),
+            "ctrader_available": ctrader is not None,
             "live_available": bool(live_armed and system.allow_live and system.ai_mode == "claude"),
             "ai_mode": system.ai_mode,
         })
@@ -316,10 +318,38 @@ def create_app(
         return jsonify({"ok": True})
 
     # ---- broker connection
+    def live_gate(body: dict) -> Response | None:
+        system = repo.get_system_settings()
+        if not (live_armed and system.allow_live and system.ai_mode == "claude"):
+            return err("Live trading is not enabled on this system. Connect a practice account.", 403)
+        if body.get("acknowledge") != LIVE_ACK:
+            return err(f"Type {LIVE_ACK} to confirm you understand the risk of trading real money.", 422)
+        return None
+
+    def save_broker(broker: str, label: str, env: str, account_id: str, secret: str) -> Response:
+        if repo.count_open_trades(g.uid) and (repo.get_broker(g.uid) or {}).get("oanda_account_id") != account_id:
+            return err("Close your open trades before switching to a different account.", 409)
+        try:
+            summary = bridge.call(orch_.verify_broker(broker, env, account_id, secret), timeout=60)
+        except PermissionError as e:
+            return err(str(e), 403)
+        except Exception as e:  # noqa: BLE001 - never echo the exception text: it could contain request details
+            app.logger.warning("broker verification failed for user %s: %s", g.uid, type(e).__name__)
+            return err(f"{label} rejected those credentials (or couldn't be reached). Check the details and try again.", 422)
+        repo.upsert_broker(g.uid, env, account_id, vault.encrypt(secret), summary.currency, broker=broker)
+        bridge.call(orch_.invalidate_user(g.uid))
+        audit("broker_connected", f"{broker} {env} {account_id[:7]}…")
+        return jsonify({"broker": repo.get_broker(g.uid)})
+
     @app.put("/api/me/broker")
     @auth()
     def put_broker() -> Response:
         body = json_body()
+        broker = str(body.get("broker", "oanda"))
+        if broker == "ctrader":
+            return put_ctrader(body)
+        if broker != "oanda":
+            return err("Unknown broker.", 422)
         env = str(body.get("env", "practice"))
         account_id = str(body.get("account_id", "")).strip()
         token = str(body.get("token", "")).strip()
@@ -330,24 +360,95 @@ def create_app(
         if not (20 <= len(token) <= 200) or re.search(r"\s", token):
             return err("That doesn't look like an OANDA API token.", 422)
         if env == "live":
-            system = repo.get_system_settings()
-            if not (live_armed and system.allow_live and system.ai_mode == "claude"):
-                return err("Live trading is not enabled on this system. Connect a practice account.", 403)
-            if body.get("acknowledge") != LIVE_ACK:
-                return err(f"Type {LIVE_ACK} to confirm you understand the risk of trading real money.", 422)
-        if repo.count_open_trades(g.uid) and (repo.get_broker(g.uid) or {}).get("oanda_account_id") != account_id:
-            return err("Close your open trades before switching to a different account.", 409)
+            refused = live_gate(body)
+            if refused:
+                return refused
+        return save_broker("oanda", "OANDA", env, account_id, token)
+
+    # ---- cTrader: OAuth consent -> pick an account. Tokens never go to the browser.
+    ct_lock = threading.Lock()
+    ct_states: dict[str, tuple[int, float]] = {}  # state -> (user id, expiry)
+    ct_pending: dict[int, dict] = {}  # user id -> {"tokens", "accounts", "expires"}
+    CT_TTL = 600.0
+
+    def ct_prune(now: float) -> None:
+        for k in [k for k, v in ct_states.items() if v[1] < now]:
+            del ct_states[k]
+        for k in [k for k, v in ct_pending.items() if v["expires"] < now]:
+            del ct_pending[k]
+
+    @app.get("/api/ctrader/status")
+    @auth()
+    def ctrader_status() -> Response:
+        return jsonify({"available": ctrader is not None})
+
+    @app.post("/api/me/ctrader/start")
+    @auth()
+    def ctrader_start() -> Response:
+        if ctrader is None:
+            return err("cTrader connections are not set up on this system yet. Ask the administrator.", 503)
+        state, now = new_token(), time.time()
+        with ct_lock:
+            ct_prune(now)
+            ct_states[state] = (g.uid, now + CT_TTL)
+            ct_pending.pop(g.uid, None)
+        audit("ctrader_connect_started")
+        return jsonify({"url": ctrader.auth_url(state)})
+
+    @app.get("/api/ctrader/callback")
+    def ctrader_callback() -> Response:
+        # Spotware sends the browser back here from another site, so the SameSite=Strict session cookie is NOT sent.
+        # The user is identified only by the one-time `state` issued above; nothing sensitive is shown on this response.
+        def back(flag: str) -> Response:
+            return make_response("", 302, {"Location": f"/#/connect-ctrader/{flag}"})
+
+        code, state = request.args.get("code", ""), request.args.get("state", "")
+        now = time.time()
+        with ct_lock:
+            ct_prune(now)
+            entry = ct_states.pop(state, None)
+        if ctrader is None or entry is None or not code or len(code) > 512:
+            return back("expired")
+        uid = entry[0]
         try:
-            summary = bridge.call(orch_.verify_broker(env, account_id, token), timeout=45)
-        except PermissionError as e:
-            return err(str(e), 403)
-        except Exception as e:  # noqa: BLE001 - never echo the exception text: it could contain request details
-            app.logger.warning("broker verification failed for user %s: %s", g.uid, type(e).__name__)
-            return err("OANDA rejected those credentials (or couldn't be reached). Check the account ID, token and environment.", 422)
-        repo.upsert_broker(g.uid, env, account_id, vault.encrypt(token), summary.currency)
-        bridge.call(orch_.invalidate_user(g.uid))
-        audit("broker_connected", f"{env} {account_id[:7]}…")
-        return jsonify({"broker": repo.get_broker(g.uid)})
+            tokens = bridge.call(ctrader.exchange(code), timeout=30)
+            accounts = bridge.call(ctrader.list_accounts(tokens.access_token), timeout=45)
+        except Exception as e:  # noqa: BLE001
+            app.logger.warning("cTrader authorisation failed for user %s: %s", uid, type(e).__name__)
+            return back("failed")
+        with ct_lock:
+            ct_pending[uid] = {"tokens": tokens, "accounts": accounts, "expires": time.time() + CT_TTL}
+        return back("choose")
+
+    @app.get("/api/me/ctrader/accounts")
+    @auth()
+    def ctrader_accounts() -> Response:
+        with ct_lock:
+            ct_prune(time.time())
+            pending = ct_pending.get(g.uid)
+        if not pending:
+            return jsonify({"accounts": [], "expired": True})
+        return jsonify({"accounts": pending["accounts"], "expired": False})
+
+    def put_ctrader(body: dict) -> Response:
+        account_id = str(body.get("account_id", "")).strip()
+        with ct_lock:
+            ct_prune(time.time())
+            pending = ct_pending.get(g.uid)
+        if ctrader is None or not pending:
+            return err("The cTrader sign-in expired. Press Connect with cTrader again.", 409)
+        chosen = next((a for a in pending["accounts"] if a["account_id"] == account_id), None)
+        if chosen is None:
+            return err("Pick one of the accounts from the list.", 422)
+        if chosen["env"] == "live":
+            refused = live_gate(body)
+            if refused:
+                return refused
+        resp = save_broker("ctrader", "cTrader", chosen["env"], account_id, pending["tokens"].to_json())
+        if resp.status_code == 200:
+            with ct_lock:
+                ct_pending.pop(g.uid, None)
+        return resp
 
     @app.delete("/api/me/broker")
     @auth()
