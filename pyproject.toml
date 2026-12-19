@@ -18,6 +18,8 @@ dependencies = [
     "APScheduler>=3.10,<4",
     "python-telegram-bot>=21.0",
     "PyYAML>=6.0",
+    "Flask>=3.0",
+    "cryptography>=42.0",
 ]
 
 [project.optional-dependencies]
@@ -27,12 +29,12 @@ dev = [
 ]
 
 [tool.setuptools]
-packages = ["config", "engine", "agent", "brokers", "comms", "storage", "dashboard"]
+packages = ["config", "engine", "agent", "brokers", "comms", "storage", "accounts", "core", "web"]
 py-modules = ["main"]
 
 [tool.setuptools.package-data]
 config = ["pairs.yaml"]
-dashboard = ["index.html"]
+web = ["app.html", "app.js", "app.css"]
 
 [tool.pytest.ini_options]
 pythonpath = ["."]

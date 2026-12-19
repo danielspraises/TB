@@ -1,101 +1,101 @@
 # fx-ai-agent
 
-An autonomous Forex trading agent for OANDA v20. Claude reasons over indicator data and proposes
-trades; a hard-coded risk gate decides whether anything reaches the broker.
+A multi-user, autonomous Forex trading service for **OANDA v20** (practice by default).
+A deterministic quant engine builds the market picture, **Claude proposes** a trade, and a **hard, non-LLM risk gate**
+decides — separately for every user's account — whether anything reaches the broker.
 
-> **Not a profit guarantee.** Most retail traders lose money and nothing here has been proven on real
-> data. Run it on the practice account for weeks before even thinking about live money.
+- **Superadmin** configures the system in a web console (risk caps, pairs, models, live permission) and invites users. No code edits.
+- **Users** are invite-only. Each connects their own OANDA account, sees only their own dashboard, can pause/flatten, and sets their own risk limits **within the superadmin's caps**.
+- **One shared Claude analysis per pair** (cost does not grow with users); every user's order is sized and gated against that user's own equity, limits, positions and loss locks.
+- **Telegram**: each user links their own chat (`/status /pause /resume /flatten`, plain-language Q&A). The superadmin's chat also gets system alerts and the global `/kill`.
 
-## How it works
+## Architecture
 
 ```
-OANDA candles ─► engine/  indicators, regime, snapshot (deterministic, closed candles only)
-                    │
-                    ▼
-               agent/  Claude (Sonnet) + read-only tools ─► TradeProposal (strict schema)
-                    │        any failure / timeout / bad JSON  ─► HOLD
-                    ▼
-        engine/risk_gate.py  pure Python: sizing, spread, freshness, session, news,
-                    │        exposure, daily/weekly loss locks. Claude cannot override it.
-                    ▼
-               brokers/  OANDA adapter: bracket SL+TP on every entry, deterministic client ids
-                    │
-                    ▼
-               comms/  Telegram: alerts, /status /pause /resume /flatten /kill, chat (read-only)
+engine/      indicators, market snapshot, risk_gate (pure functions), backtest
+agent/       Claude client (tool use, strict TradeProposal schema, HOLD on any failure), prompts, read-only tools
+brokers/     BrokerInterface, OANDA adapter, reconciler (broker is the source of truth)
+accounts/    users, invites, sessions, scrypt passwords, Fernet-encrypted broker tokens, system/user settings
+core/        Orchestrator: shared analysis -> per-user gate -> per-user execution, locks, kill-switches
+web/         Flask API + single-page console (login, dashboard, settings, admin)
+comms/       Telegram gateway (multi-user)
+storage/     SQLite (WAL): users, trades, audit, verdicts, equity, control state
 ```
 
-Claude never computes indicators, never sizes positions and never touches the broker. Chat messages
-go to Claude with read-only tools only, so nothing typed in Telegram can open a trade.
+Claude only ever sees anonymised, aggregate data (market snapshot, aggregate open positions, an anonymised journal). It has
+no account tool and cannot see who holds what.
 
-Analysis runs once per closed candle (H1 by default, M15 optional), never in sub-minute loops.
+## First run
 
-## Run it (practice mode)
+```bash
+python -m venv .venv && source .venv/bin/activate
+pip install -e ".[dev]"
+cp .env.example .env
+python main.py --generate-key          # paste the output into APP_ENCRYPTION_KEY
+# fill in ANTHROPIC_API_KEY and the shared market-data OANDA_DATA_* (a practice account is fine)
+python main.py --create-superadmin you@example.com
+python main.py                         # then open http://127.0.0.1:8080
+```
 
-1. Python 3.12+. `pip install -e ".[dev]"`
-2. `cp .env.example .env` and fill in:
-   - `ANTHROPIC_API_KEY`
-   - `OANDA_API_TOKEN`, `OANDA_ACCOUNT_ID` from an **fxTrade Practice** account
-   - `TELEGRAM_BOT_TOKEN` (from @BotFather) and `TELEGRAM_ALLOWED_USER_ID` (your numeric id)
-3. Leave `OANDA_ENV=practice`.
-4. `python main.py`. You should get a "started" message in Telegram.
+As superadmin: **Overview & users → Invite a user** gives you a one-time link (valid 72 h). The user opens it, picks a
+password, then connects their OANDA account in **Settings** (account ID + API token; the server verifies the token before
+saving). **System settings** edits the caps every user is held to.
 
-Clear a latched kill-switch (manual action only): `python main.py --reset-kill`
+## What lives where
 
-### Dashboard
+| Where | What |
+|---|---|
+| `.env` (server) | secrets and infrastructure: Anthropic key, encryption key, market-data feed, Telegram bot token, web host/port, `LIVE_TRADING_ARMED` |
+| Superadmin console (DB) | risk caps (per trade, daily, weekly, open positions, confidence floor), pairs, timeframe, data-age and news limits, Claude models, "allow live" |
+| User settings (DB) | the user's own, stricter limits; OANDA connection; Telegram link; password |
 
-While the agent runs, a read-only monitor is served at <http://127.0.0.1:8765>: bot state, equity, how close
-you are to the daily/weekly loss limits, open trades, Claude's decisions with the risk gate's verdict, and
-closed trades. It opens the database read-only, answers GET only and has no controls (those stay in Telegram).
-It binds to localhost; to reach it from another machine set `DASHBOARD_HOST` **and** `DASHBOARD_TOKEN`
-(the server refuses to start without a token on a non-local address) and open `/?token=...`. Prefer an SSH
-tunnel or VPN over exposing it.
+Limits are enforced twice: the API rejects a user value above a cap, and the orchestrator clamps again at trade time
+(`effective_limits`), so lowering a cap takes effect immediately even for values stored earlier.
+
+## Risk controls (defaults; the superadmin can only tighten or loosen within the allowed ranges)
+
+- Confidence ≥ 0.70; risk 0.5 % of equity per trade; max 3 open positions, 1 per pair; spread, session (07:00–20:00 UTC), rollover, news blackout and data-freshness (≤ 120 s) checks.
+- Every entry is a bracket order (stop-loss **and** take-profit) with a deterministic per-user client order id (no double orders on retry).
+- Per user: daily loss 2 % → paused until the next UTC day; weekly 5 % → that user's kill-switch (flatten + lock until the superadmin resets it).
+- System: superadmin **Emergency kill** (typed confirmation) flattens every account and locks everything; `python main.py --reset-kill` or the console clears it.
+- Claude errors, timeouts or invalid output → **HOLD**. Claude can never place an order; only a gate-approved proposal can.
+
+## Live (real-money) trading is three separate switches
+
+1. `LIVE_TRADING_ARMED=YES_I_UNDERSTAND` in the server environment,
+2. the superadmin ticks **Allow live accounts** (typed confirmation),
+3. each user types `YES_I_UNDERSTAND` when connecting a live account.
+
+Missing any one: live accounts are skipped (closing/flatten always still works). Run practice for weeks first.
+
+## Security notes
+
+- Invite-only; no self-signup. Passwords: scrypt, 12+ chars. Sessions: random token in an HttpOnly, SameSite=Strict cookie (SHA-256 stored), 12 h, CSRF header + Origin check on every change, login throttling.
+- Broker tokens are encrypted at rest (Fernet) and are never returned by any endpoint or logged. Losing `APP_ENCRYPTION_KEY` means users must reconnect.
+- Strict CSP (no inline scripts or styles), all dynamic text rendered as text.
+- **Serve it behind HTTPS** (reverse proxy) and set `COOKIE_SECURE=true` and `PUBLIC_BASE_URL` before exposing it to the internet. The proxy must set the real client address, or login throttling will key on the proxy.
+- An API token lets the agent trade the account (not withdraw). Users should create a token for this purpose only and revoke it in OANDA if they stop.
+
+## Please read before running this for other people
+
+Trading on behalf of other people's accounts can be a **regulated activity** (portfolio management / advice / signal
+services) depending on where you and your users live, and it carries real financial risk. Get legal advice before
+onboarding anyone, especially for live accounts. Nothing here guarantees profit; the agent can and will lose money.
 
 ## Tests
 
+```bash
+pytest -q        # indicators, risk gate, broker adapter, reconciler, storage, Claude schema, accounts, web API, orchestrator, Telegram
 ```
-pytest
-```
 
-Covers indicators (incl. no-lookahead), the risk gate (drawdown locks, spread, oversizing, stale data),
-the OANDA adapter with mocked HTTP (backoff, duplicate-fill protection, never a naked order), the
-reconciler, the backtester, the Claude schema/tool loop with a fake client, and the full pipeline.
-
-## Risk controls (defaults, all in `.env`)
-
-| Control | Default |
-|---|---|
-| Min confidence | 0.70 |
-| Risk per trade | 0.5% of equity, sized from `ATR14 x stop multiple` |
-| Open positions | 3 max, 1 per pair, max 2 trades in the same USD direction |
-| Daily loss (realized + unrealized) | 2% → auto-pause until next UTC day |
-| Weekly loss | 5% → kill-switch (closes everything, latches until `--reset-kill`) |
-| Data freshness | quote ≤ 120 s old |
-| Spread | per pair in `config/pairs.yaml` |
-| Session | 07:00–20:00 UTC weekdays; rollover 21:00–23:00 always blocked |
-| News | ±30 min around high-impact events for either currency (needs `ECON_CALENDAR_URL`) |
-
-Open trades always carry broker-side SL/TP, so stopping or crashing the process does not leave them naked.
-
-## Before you ever arm live mode
-
-Live needs **both** `OANDA_ENV=live` and `LIVE_TRADING_ARMED=YES_I_UNDERSTAND`; otherwise startup fails.
-Do not do that until all of this is true:
-
-- [ ] At least 4 weeks on practice with no unexplained behaviour; you have read the journal and the Claude audit log (`claude_audit` table) and understand why each trade happened.
-- [ ] Practice results are positive **after** spread, with enough trades (100+) that luck is unlikely to explain them. Run `engine/backtest.py` as a plumbing check, not as proof of edge.
-- [ ] You have tested `/pause`, `/resume`, `/flatten` and `/kill` on practice and they behave as described.
-- [ ] You have confirmed the daily-loss pause and weekly kill fire (temporarily lower the limits on practice).
-- [ ] You have configured an economic calendar feed, or accept that news blackouts are off.
-- [ ] You killed the process mid-trade and confirmed SL/TP stayed active and the reconciler restored state.
-- [ ] You tested a stale-data scenario and a broker outage.
-- [ ] You start live with the smallest possible size (lower `MAX_RISK_PCT`, e.g. 0.1) and only money you can afford to lose.
-- [ ] The host has a stable connection, restarts the process on failure, and the API keys are kept out of git.
+All broker, Claude and Telegram calls are faked in tests. **Not yet exercised against the real services**: the Anthropic
+API, OANDA (practice), `python-telegram-bot`, APScheduler and `pydantic-settings` wiring in `main.py`. Do an end-to-end
+practice run with one real user before inviting others.
 
 ## Known limits
 
-- Currency conversion in sizing supports pairs where the account currency is the base or quote
-  (e.g. EUR_USD, USD_JPY on a USD account). Other crosses are rejected (fail closed).
-- The day/week loss anchors are taken the first time the bot sees a new UTC day/ISO week, so a mid-day
-  start measures loss from that point.
-- The backtester runs a transparent baseline rule, not Claude (its decisions can't be replayed deterministically).
-- The Telegram, APScheduler and live OANDA paths are exercised through fakes/mocks; they have not been run against the real services here.
+- Single process, SQLite: fine for tens of users; move to Postgres and a task queue beyond that.
+- Login throttling is in memory (resets on restart).
+- No email delivery: invite links are copied from the console.
+- Password reset is done by the superadmin (**Reset password link** on the user row, one-time link) or `--create-superadmin` for admins.
+- Economic calendar is a stub unless `ECON_CALENDAR_URL` is set.

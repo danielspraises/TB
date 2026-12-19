@@ -84,8 +84,13 @@ def _with_cache_marker(tools: list[dict]) -> list[dict]:
     return out
 
 
+# The shared market analysis has no single account, so it gets no account-summary tool and sees
+# only anonymised, aggregated positions and journal (see MarketToolExecutor).
+MARKET_TOOLS: list[dict] = [t for t in READ_ONLY_TOOLS if t["name"] != "get_account_summary"]
+
+
 def proposal_tools() -> list[dict]:
-    return _with_cache_marker([*READ_ONLY_TOOLS, submit_tool_definition()])
+    return _with_cache_marker([*MARKET_TOOLS, submit_tool_definition()])
 
 
 def chat_tools() -> list[dict]:
@@ -237,3 +242,28 @@ class ToolExecutor:
         hours_ahead = max(1, min(int(hours_ahead), 48))
         events = await self.calendar.upcoming([currency], hours_ahead)
         return {"currency": currency.upper(), "hours_ahead": hours_ahead, "events": [{"title": e.title, "impact": e.impact, "time": e.time.isoformat()} for e in events]}
+
+
+class MarketToolExecutor(ToolExecutor):
+    """Tools for the SHARED analysis that proposes one signal per pair for every account.
+
+    It can read market data and the economic calendar, plus anonymised aggregates of what the
+    system holds. It cannot see any user's identity, balance or credentials.
+    """
+
+    def __init__(self, market_broker: BrokerInterface, db, pairs: dict[str, PairSpec], calendar: EconomicCalendar | None = None) -> None:
+        super().__init__(market_broker, db, pairs, calendar, None)
+        self._handlers = {
+            "get_pair_snapshot": self._pair_snapshot,
+            "get_open_positions": self._aggregate_positions,
+            "get_recent_trade_journal": self._anonymous_journal,
+            "get_economic_events": self._events,
+        }
+
+    async def _aggregate_positions(self) -> dict:
+        rows = await self.db.aggregate_open_positions()
+        return {"note": "aggregate across all managed accounts; no account identities", "positions": rows}
+
+    async def _anonymous_journal(self, limit: int = 10) -> dict:
+        limit = max(1, min(int(limit), 50))
+        return {"trades": await self.db.recent_trades_anonymous(limit)}

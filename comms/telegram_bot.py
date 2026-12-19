@@ -1,44 +1,54 @@
-"""Telegram gateway: alerts, emergency commands and natural-language chat.
+"""Telegram gateway for many users: alerts, per-account commands and natural-language chat.
 
-Security: only TELEGRAM_ALLOWED_USER_ID is served. Messages from anyone else are dropped
-silently (no reply, so the bot does not even confirm it exists) and logged.
+Identity: a Telegram chat is only recognised after the owner of an account generates a one-time
+code in the web app and sends `/link CODE` from that chat. Messages from any chat that is not
+linked (and is not presenting a code) are dropped silently.
 
-All behaviour lives in `TelegramGateway.handle_text`, which is library-independent and unit
-tested. `python-telegram-bot` is imported lazily in `start()` only.
+Scope: every command acts only on the sender's OWN account. `/kill` (close everything for everyone and
+latch the whole system) is reserved for superadmins. Chat goes to Claude with read-only tools bound
+to the sender's own data; nothing typed here can open a trade.
 
-Chat goes to Claude with READ-ONLY tools; nothing typed here can reach the broker except the
-explicit slash commands below, and none of those can open a trade.
+All behaviour lives in `handle_text` (library independent, unit tested). `python-telegram-bot` is
+imported lazily in `start()` only.
 """
 
 from __future__ import annotations
 
+import asyncio
 import logging
+import time
+from collections import defaultdict, deque
 from typing import Protocol
 
+from accounts.repo import AccountsRepo
+from accounts.security import hash_token
 from storage.db import Database
 
 log = logging.getLogger(__name__)
 
 MAX_MESSAGE_CHARS = 3900  # Telegram hard limit is 4096
+LINK_ATTEMPTS_PER_HOUR = 5
 
-HELP_TEXT = (
+HELP_USER = (
     "Commands:\n"
-    "/status - balance, equity, daily PnL, open trades, bot state\n"
-    "/pause - stop opening new trades (SL/TP stay active)\n"
-    "/resume - resume trading (unless auto-paused or killed)\n"
-    "/flatten - close all open trades now\n"
-    "/kill - close everything and lock the bot until manual restart\n"
-    "Anything else you type is answered by Claude (read-only)."
+    "/status - balance, equity, daily PnL, open trades, state\n"
+    "/pause - stop opening new trades on your account (SL/TP stay active)\n"
+    "/resume - resume (unless auto-paused or locked)\n"
+    "/flatten - close all your open trades now\n"
+    "/unlink - disconnect this chat from your account\n"
+    "Anything else you type is answered by Claude (read-only, your account only)."
 )
+HELP_ADMIN = HELP_USER + "\n/kill - SYSTEM kill-switch: close every account's trades and lock the system"
+HELP_UNLINKED = "This chat is not linked to an account. Generate a code in the web app (Settings > Telegram) and send /link CODE."
 
 
 class BotController(Protocol):
-    async def status_text(self) -> str: ...
-    async def pause(self) -> str: ...
-    async def resume(self) -> str: ...
-    async def flatten(self) -> str: ...
-    async def kill(self, reason: str) -> str: ...
-    async def chat(self, text: str, history: list[dict]) -> str: ...
+    async def status_text(self, user_id: int) -> str: ...
+    async def pause_user(self, user_id: int) -> str: ...
+    async def resume_user(self, user_id: int) -> str: ...
+    async def flatten_user(self, user_id: int, reason: str = ...) -> str: ...
+    async def kill_all(self, reason: str) -> str: ...
+    async def chat(self, user_id: int, text: str, history: list[dict]) -> str: ...
 
 
 def clip(text: str, limit: int = MAX_MESSAGE_CHARS) -> str:
@@ -46,50 +56,81 @@ def clip(text: str, limit: int = MAX_MESSAGE_CHARS) -> str:
 
 
 class TelegramGateway:
-    def __init__(self, token: str, allowed_user_id: int, controller: BotController, db: Database) -> None:
+    def __init__(self, token: str, controller: BotController, repo: AccountsRepo, db: Database) -> None:
         self._token = token
-        self.allowed_user_id = int(allowed_user_id)
-        self.controller = controller
-        self.db = db
+        self.controller, self.repo, self.db = controller, repo, db
         self._app = None
+        self._link_failures: dict[int, deque[float]] = defaultdict(deque)
 
-    # ------------------------------------------------------------------ pure logic
-    def is_authorized(self, user_id: int | None) -> bool:
-        return user_id is not None and int(user_id) == self.allowed_user_id
-
+    # ------------------------------------------------------------------ helpers
     @staticmethod
-    def parse_command(text: str) -> str | None:
+    def parse_command(text: str) -> tuple[str | None, str]:
         text = text.strip()
         if not text.startswith("/"):
-            return None
-        return text.split()[0][1:].split("@")[0].lower()
+            return None, text
+        head, _, rest = text.partition(" ")
+        return head[1:].split("@")[0].lower(), rest.strip()
 
-    async def handle_text(self, user_id: int | None, text: str) -> str | None:
-        """Return the reply, or None to stay silent (unauthorised sender or empty message)."""
-        if not self.is_authorized(user_id):
-            log.warning("ignored Telegram message from unauthorised user id %s", user_id)
-            return None
+    def _link_rate_limited(self, chat_id: int) -> bool:
+        q, now = self._link_failures[chat_id], time.monotonic()
+        while q and now - q[0] > 3600:
+            q.popleft()
+        return len(q) >= LINK_ATTEMPTS_PER_HOUR
+
+    async def _link(self, chat_id: int, code: str) -> str:
+        if self._link_rate_limited(chat_id):
+            return "Too many attempts. Try again in an hour."
+        user_id = await asyncio.to_thread(self.repo.consume_link_code, hash_token(code.strip().upper()))
+        user = await asyncio.to_thread(self.repo.get_user, user_id) if user_id else None
+        if not user or user["status"] != "active":
+            self._link_failures[chat_id].append(time.monotonic())
+            return "That code is invalid or has expired. Generate a new one in the web app."
+        await asyncio.to_thread(self.repo.set_telegram, user["id"], chat_id)
+        await asyncio.to_thread(self.repo.add_audit, user["id"], "telegram_linked", "")
+        return f"Linked to {user['email']}. Send /help to see what you can do."
+
+    # ------------------------------------------------------------------ main entry
+    async def handle_text(self, chat_id: int | None, text: str) -> str | None:
+        """Return the reply, or None to stay silent."""
         text = (text or "").strip()
-        if not text:
+        if chat_id is None or not text:
+            return None
+        cmd, arg = self.parse_command(text)
+        user = await asyncio.to_thread(self.repo.get_user_by_telegram, chat_id)
+
+        if user is None or user["status"] != "active":
+            if cmd == "link" and arg:
+                return await self._link(chat_id, arg)
+            if cmd in ("start", "help"):
+                return HELP_UNLINKED
+            log.warning("ignored Telegram message from unlinked chat %s", chat_id)
             return None
 
-        cmd = self.parse_command(text)
+        uid, is_admin = user["id"], user["role"] == "superadmin"
         try:
             if cmd in ("start", "help"):
-                return HELP_TEXT
+                return HELP_ADMIN if is_admin else HELP_USER
             if cmd == "status":
-                return clip(await self.controller.status_text())
+                return clip(await self.controller.status_text(uid))
             if cmd == "pause":
-                return await self.controller.pause()
+                return await self.controller.pause_user(uid)
             if cmd == "resume":
-                return await self.controller.resume()
+                return await self.controller.resume_user(uid)
             if cmd == "flatten":
-                return clip(await self.controller.flatten())
+                return clip(await self.controller.flatten_user(uid))
+            if cmd == "unlink":
+                await asyncio.to_thread(self.repo.set_telegram, uid, None)
+                return "Unlinked. This chat will no longer receive alerts."
+            if cmd == "link":
+                return "This chat is already linked."
             if cmd == "kill":
-                return clip(await self.controller.kill("manual /kill from Telegram"))
+                if not is_admin:
+                    return "Only an administrator can use /kill. Use /flatten to close your own trades."
+                await asyncio.to_thread(self.repo.add_audit, uid, "system_kill", "via Telegram")
+                return clip(await self.controller.kill_all(f"manual /kill from Telegram by {user['email']}"))
             if cmd is not None:
-                return f"Unknown command /{cmd}.\n\n{HELP_TEXT}"
-            return clip(await self._chat(user_id, text))
+                return f"Unknown command /{cmd}.\n\n{HELP_ADMIN if is_admin else HELP_USER}"
+            return clip(await self._chat(uid, text))
         except Exception:  # noqa: BLE001
             log.exception("Telegram handler failed for %r", text[:40])
             return "Something went wrong handling that. Check the logs; /status may still work."
@@ -97,32 +138,44 @@ class TelegramGateway:
     async def _chat(self, user_id: int, text: str) -> str:
         history = await self.db.recent_chat(user_id, 10)
         await self.db.add_chat(user_id, "user", text)
-        reply = await self.controller.chat(text, history)
+        reply = await self.controller.chat(user_id, text, history)
         await self.db.add_chat(user_id, "assistant", reply)
         return reply
 
-    # ------------------------------------------------------------------ outbound
-    async def send_alert(self, text: str) -> None:
-        """Push a message to the owner. Never raises: alerting must not break trading."""
+    # ------------------------------------------------------------------ outbound (Notifier)
+    async def _send(self, chat_id: int, text: str) -> None:
         if self._app is None:
-            log.info("ALERT (telegram not started): %s", text)
+            log.info("ALERT (telegram not started) chat=%s: %s", chat_id, text)
             return
         try:
-            await self._app.bot.send_message(chat_id=self.allowed_user_id, text=clip(text))
-        except Exception:  # noqa: BLE001
-            log.exception("failed to send Telegram alert")
+            await self._app.bot.send_message(chat_id=chat_id, text=clip(text))
+        except Exception:  # noqa: BLE001 - alerting must never break trading
+            log.exception("failed to send Telegram message")
+
+    async def to_user(self, user_id: int, text: str) -> None:
+        user = await asyncio.to_thread(self.repo.get_user, user_id)
+        if user and user.get("telegram_chat_id"):
+            await self._send(int(user["telegram_chat_id"]), text)
+        else:
+            log.info("ALERT user=%s (no Telegram linked): %s", user_id, text)
+
+    async def to_admins(self, text: str) -> None:
+        chat_ids = await asyncio.to_thread(self.repo.list_admin_chat_ids)
+        if not chat_ids:
+            log.info("ALERT admins (no Telegram linked): %s", text)
+        for cid in chat_ids:
+            await self._send(cid, text)
 
     # ------------------------------------------------------------------ library wiring
     async def start(self) -> None:
-        from telegram import Update  # noqa: F401  (lazy: keeps tests independent of the library)
+        from telegram import Update  # noqa: F401
         from telegram.ext import Application, ContextTypes, MessageHandler, filters
 
         async def on_message(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
-            msg = update.effective_message
-            user = update.effective_user
-            if msg is None or msg.text is None:
-                return
-            reply = await self.handle_text(user.id if user else None, msg.text)
+            msg, chat = update.effective_message, update.effective_chat
+            if msg is None or msg.text is None or chat is None or chat.type != "private":
+                return  # private chats only: never answer in groups
+            reply = await self.handle_text(chat.id, msg.text)
             if reply:
                 await msg.reply_text(reply)
 

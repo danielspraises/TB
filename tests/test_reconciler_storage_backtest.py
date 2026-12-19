@@ -23,6 +23,12 @@ def run(coro):
 async def make_db():
     db = Database(":memory:")
     await db.connect()
+    return db.for_user(1)
+
+
+async def make_raw_db():
+    db = Database(":memory:")
+    await db.connect()
     return db
 
 
@@ -48,11 +54,11 @@ def test_trade_lifecycle_and_pnl_window():
 
 def test_audit_chat_candles_and_state():
     async def go():
-        db = await make_db()
+        db = await make_raw_db()
         aid = await db.insert_audit(kind="proposal", instrument="EUR_USD", model="m", prompt_hash="h", inputs={"a": 1}, tool_calls=[], decision={"action": "HOLD"})
-        await db.set_audit_verdict(aid, {"approved": True})
+        await db.insert_verdict(aid, 1, {"approved": True}, True)
         (a,) = await db.recent_audits(1)
-        assert a["prompt_hash"] == "h" and '"approved": true' in a["verdict"]
+        assert a["prompt_hash"] == "h"
         await db.add_chat(5, "user", "hi")
         await db.add_chat(5, "assistant", "hello")
         await db.add_chat(6, "user", "other")
@@ -107,7 +113,7 @@ def test_control_state_pause_resume_kill_and_persistence(tmp_path):
 
 def test_roll_periods_anchors_day_and_week():
     async def go():
-        db = await make_db()
+        db = await make_raw_db()
         cs = ControlState(db)
         assert await cs.roll_periods(10_000.0, NOW) == (10_000.0, 10_000.0)
         assert await cs.roll_periods(9_900.0, NOW + timedelta(hours=3)) == (10_000.0, 10_000.0)  # same day/week: unchanged
