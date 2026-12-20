@@ -77,7 +77,7 @@ async function guarded(btn, msgEl, fn) {
 const NAV_USER = [["#/", "Dashboard"], ["#/settings", "Settings"]];
 const NAV_ADMIN = [["#/admin", "Overview & users"], ["#/admin/settings", "System settings"], ["#/admin/audit", "Audit log"]];
 const current = () => location.hash || "#/";
-const BROKER_NAMES = { oanda: "OANDA", ctrader: "cTrader" };
+const BROKER_NAMES = { oanda: "OANDA", ctrader: "cTrader", metaapi: "MetaTrader" };
 const brokerName = (b) => BROKER_NAMES[b && b.broker] || "Broker";
 
 function shell(content) {
@@ -212,7 +212,7 @@ async function dashboardView() {
     const eff = ME.settings.effective;
     const parts = [h("div", { class: "pagehead" }, h("div", {}, h("h1", {}, "Dashboard"), h("div", { class: "muted small" }, broker ? `${brokerName(broker)} · ${broker.env === "live" ? "LIVE" : "Practice"} account ${broker.oanda_account_id} · updated ${ago(sum.account && sum.account.ts)}` : "No trading account connected")), controls(sum, broker))];
     if (!broker) {
-      parts.push(h("div", { class: "card" }, h("h2", {}, "Connect your trading account"), h("p", { class: "muted" }, "Link your cTrader or OANDA account to let the agent trade for you within your risk limits. Start with a practice account."), h("a", { class: "btn primary", href: "#/settings" }, "Connect account")));
+      parts.push(h("div", { class: "card" }, h("h2", {}, "Connect your trading account"), h("p", { class: "muted" }, "Link your cTrader, MetaTrader or OANDA account to let the agent trade for you within your risk limits. Start with a practice account."), h("a", { class: "btn primary", href: "#/settings" }, "Connect account")));
       target.replaceChildren(...parts.filter(Boolean)); return;
     }
     if (sum.ai_mode && sum.ai_mode !== "claude") parts.push(h("div", { class: "banner info", role: "status" }, h("strong", {}, "Test mode: Claude is switched off"), h("span", {}, "Decisions here come from a simple built-in test rule, not real AI analysis. Only practice accounts trade in this mode.")));
@@ -284,8 +284,8 @@ function settingsView() {
   // broker
   const b = ME.broker;
   const bmsg = h("div", { class: "msg", role: "status" });
-  const kind = h("select", { id: "b_kind" }, h("option", { value: "ctrader" }, "cTrader (free)"), h("option", { value: "oanda" }, "OANDA"));
-  if (b && b.broker === "oanda") kind.value = "oanda";
+  const kind = h("select", { id: "b_kind" }, h("option", { value: "ctrader" }, "cTrader (free)"), h("option", { value: "metaapi" }, "MetaTrader 4/5 (any broker)"), h("option", { value: "oanda" }, "OANDA"));
+  if (b && (b.broker === "oanda" || b.broker === "metaapi")) kind.value = b.broker;
   const ctBtn = h("button", { class: "btn primary", type: "button", disabled: !ME.ctrader_available, onclick: () => guarded(ctBtn, bmsg, async () => { const r = await api("POST", "/api/me/ctrader/start", {}); location.href = r.url; }) }, b && b.broker === "ctrader" ? "Reconnect with cTrader" : "Connect with cTrader");
   const ctPanel = h("div", {},
     h("p", { class: "muted small" }, "You sign in on cTrader's own page and pick the account. We never see your cTrader password. The agent can place and close trades; it can't withdraw funds."),
@@ -308,12 +308,33 @@ function settingsView() {
     h("p", { class: "muted small" }, "Create an API token in your OANDA account (Manage API Access) and paste it here. Your token is encrypted on the server and never shown again."),
     h("div", { class: "formgrid" }, h("div", {}, h("label", { for: "b_env" }, "Environment"), env), h("div", {}, h("label", { for: "b_acct" }, "Account ID"), acct)),
     h("label", { for: "b_tok" }, "API token"), tok, ackRow, h("div", { class: "row", style: "margin-top:1rem" }, bbtn));
-  const showKind = () => { ctPanel.hidden = kind.value !== "ctrader"; oandaPanel.hidden = kind.value !== "oanda"; };
+  const mtEnv = h("select", { id: "mt_env" }, h("option", { value: "practice" }, "Demo account"), ME.live_available ? h("option", { value: "live" }, "Live (real money)") : null);
+  const mtPlat = h("select", { id: "mt_plat" }, h("option", { value: "mt5" }, "MetaTrader 5"), h("option", { value: "mt4" }, "MetaTrader 4"));
+  const mtLogin = h("input", { type: "text", id: "mt_login", inputmode: "numeric", autocomplete: "off", placeholder: "e.g. 51234567" });
+  const mtServer = h("input", { type: "text", id: "mt_server", autocomplete: "off", spellcheck: "false", placeholder: "exactly as shown in MetaTrader, e.g. Broker-Demo" });
+  const mtPass = h("input", { type: "password", id: "mt_pass", autocomplete: "off" });
+  const mtAck = h("input", { type: "text", id: "mt_ack", autocomplete: "off", placeholder: "YES_I_UNDERSTAND" });
+  const mtAckRow = h("div", { hidden: true }, h("label", { for: "mt_ack" }, "Live trading uses real money. Type YES_I_UNDERSTAND to confirm"), mtAck);
+  mtEnv.onchange = () => { mtAckRow.hidden = mtEnv.value !== "live"; };
+  const mtBtn = h("button", { class: "btn primary", type: "submit" }, "Connect MetaTrader");
+  const mtPanel = h("form", { onsubmit: async (e) => {
+    e.preventDefault();
+    await guarded(mtBtn, bmsg, async () => {
+      setMsg(bmsg, "Logging in to your broker... this can take up to a minute.", true);
+      const r = await api("PUT", "/api/me/broker", { broker: "metaapi", env: mtEnv.value, platform: mtPlat.value, login: mtLogin.value, server: mtServer.value, password: mtPass.value, acknowledge: mtAck.value.trim() });
+      mtPass.value = ""; ME.broker = r.broker; setMsg(bmsg, "Connected and verified.", true); setTimeout(() => route(), 700);
+    });
+  } },
+    ME.metaapi_available ? null : h("p", { class: "warn small" }, "MetaTrader isn't set up on this system yet. Ask the administrator."),
+    h("p", { class: "muted small" }, "Works with any MT4/MT5 broker, and you can keep following your trades in the MetaTrader phone app. Your MT password is sent once to our connection provider (MetaApi) to log in and is not stored by us. Use a demo account first."),
+    h("div", { class: "formgrid" }, h("div", {}, h("label", { for: "mt_plat" }, "Platform"), mtPlat), h("div", {}, h("label", { for: "mt_env" }, "Account type"), mtEnv), h("div", {}, h("label", { for: "mt_login" }, "MT login number"), mtLogin), h("div", {}, h("label", { for: "mt_server" }, "Server name"), mtServer)),
+    h("label", { for: "mt_pass" }, "MT password"), mtPass, mtAckRow, h("div", { class: "row", style: "margin-top:1rem" }, mtBtn));
+  const showKind = () => { ctPanel.hidden = kind.value !== "ctrader"; mtPanel.hidden = kind.value !== "metaapi"; oandaPanel.hidden = kind.value !== "oanda"; };
   kind.onchange = showKind; showKind();
   const brokerCard = h("div", { class: "card" }, h("h2", {}, "Trading account"),
     b ? h("p", {}, h("span", { class: "pill " + (b.status === "ok" ? "good" : "bad") }, b.status === "ok" ? "Connected" : "Needs attention"), " ", `${brokerName(b)} · ${b.env === "live" ? "Live" : "Practice"} · ${b.oanda_account_id}${b.currency ? " · " + b.currency : ""}`) : h("p", { class: "muted" }, "Not connected. Choose where your trading account is."),
     b && b.last_error ? h("p", { class: "bad small" }, b.last_error) : null,
-    h("label", { for: "b_kind" }, b ? "Replace with" : "Broker"), kind, ctPanel, oandaPanel,
+    h("label", { for: "b_kind" }, b ? "Replace with" : "Broker"), kind, ctPanel, mtPanel, oandaPanel,
     b ? h("div", { class: "row", style: "margin-top:1rem" }, h("button", { class: "btn ghost-danger", type: "button", onclick: async () => { const ok = await confirmDialog({ title: "Disconnect your account?", body: "The agent will stop trading for you. You must have no open trades.", action: "Disconnect", danger: true }); if (!ok) return; try { await api("DELETE", "/api/me/broker"); ME.broker = null; route(); } catch (e2) { setMsg(bmsg, e2.message); } } }, "Disconnect")) : null, bmsg);
 
   // telegram

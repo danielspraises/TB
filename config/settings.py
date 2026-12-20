@@ -34,6 +34,8 @@ class Settings(BaseSettings):
     # cTrader Open API app (registered by the superadmin at the Spotware Open API site) - also used for users' "Connect with cTrader"
     ctrader_client_id: str = ""
     ctrader_client_secret: SecretStr = SecretStr("")
+    # MetaApi (cloud MT4/MT5). One token serves every user's MT account; accounts are billed to the MetaApi owner.
+    metaapi_token: SecretStr = SecretStr("")
     # data feed login when DATA_BROKER=ctrader (create with:  python main.py --ctrader-token)
     ctrader_data_access_token: SecretStr = SecretStr("")
     ctrader_data_refresh_token: SecretStr = SecretStr("")

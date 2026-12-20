@@ -52,6 +52,15 @@ def _ctrader_service(settings):
     return CTraderService(settings.ctrader_client_id, settings.ctrader_client_secret.get_secret_value(), settings.ctrader_redirect_uri)
 
 
+def _metaapi_service(settings):
+    token = settings.metaapi_token.get_secret_value()
+    if not token:
+        return None
+    from brokers.metaapi_service import MetaApiService
+
+    return MetaApiService(token)
+
+
 def _feed_config(settings) -> SimpleNamespace:
     return SimpleNamespace(
         data_broker=settings.data_broker, oanda_data_token=settings.oanda_data_token.get_secret_value(), oanda_data_account_id=settings.oanda_data_account_id, oanda_data_env=settings.oanda_data_env,
@@ -126,7 +135,8 @@ async def run(settings) -> int:
     live_armed = settings.live_armed
     ctrader = _ctrader_service(settings)
     market = build_market_feed(_feed_config(settings), vault, ctrader, EncryptedFile(_feed_token_path(settings), vault), live_armed)
-    broker_factory = make_broker_factory(live_armed, ctrader)
+    metaapi = _metaapi_service(settings)
+    broker_factory = make_broker_factory(live_armed, ctrader, metaapi)
 
     calendar = JsonFeedCalendar(settings.econ_calendar_url) if settings.econ_calendar_url else StubCalendar()
     orch = Orchestrator(db=db, repo=repo, vault=vault, claude=claude, market_broker=market, all_pairs=load_pairs(settings.pairs_file),
@@ -142,7 +152,7 @@ async def run(settings) -> int:
         log.warning("TELEGRAM_BOT_TOKEN not set: no Telegram alerts or commands")
 
     flask_app = create_app(repo, vault, Bridge(loop), orch, settings.database_path, cookie_secure=settings.cookie_secure,
-                           public_base_url=settings.public_base_url, live_armed=live_armed, telegram_bot_name=settings.telegram_bot_name or None, claude_key_configured=claude.key_configured, ctrader=ctrader)
+                           public_base_url=settings.public_base_url, live_armed=live_armed, telegram_bot_name=settings.telegram_bot_name or None, claude_key_configured=claude.key_configured, ctrader=ctrader, metaapi=metaapi)
     from werkzeug.serving import make_server
 
     server = make_server(settings.web_host, settings.web_port, flask_app, threaded=True)

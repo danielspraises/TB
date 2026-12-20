@@ -92,6 +92,7 @@ def create_app(
     telegram_bot_name: str | None = None,
     claude_key_configured: bool = False,
     ctrader: Any | None = None,
+    metaapi: Any | None = None,
     clock: Callable[[], float] = time.monotonic,
 ) -> Flask:
     app = Flask(__name__)
@@ -273,6 +274,7 @@ def create_app(
             "broker": repo.get_broker(s["user_id"]),
             "settings": settings_payload(s["user_id"]),
             "ctrader_available": ctrader is not None,
+            "metaapi_available": metaapi is not None,
             "live_available": bool(live_armed and system.allow_live and system.ai_mode == "claude"),
             "ai_mode": system.ai_mode,
         })
@@ -326,6 +328,14 @@ def create_app(
             return err(f"Type {LIVE_ACK} to confirm you understand the risk of trading real money.", 422)
         return None
 
+    def drop_cloud_account(row: dict | None) -> None:
+        """Stop the MetaApi account (and its billing) when a user disconnects or switches away."""
+        if row and row.get("broker") == "metaapi" and metaapi is not None:
+            try:
+                bridge.call(metaapi.remove(row["oanda_account_id"]), timeout=60)
+            except Exception:  # noqa: BLE001
+                app.logger.warning("could not remove MetaApi account for user %s", g.uid)
+
     def save_broker(broker: str, label: str, env: str, account_id: str, secret: str) -> Response:
         if repo.count_open_trades(g.uid) and (repo.get_broker(g.uid) or {}).get("oanda_account_id") != account_id:
             return err("Close your open trades before switching to a different account.", 409)
@@ -336,7 +346,10 @@ def create_app(
         except Exception as e:  # noqa: BLE001 - never echo the exception text: it could contain request details
             app.logger.warning("broker verification failed for user %s: %s", g.uid, type(e).__name__)
             return err(f"{label} rejected those credentials (or couldn't be reached). Check the details and try again.", 422)
+        old = repo.get_broker(g.uid)
         repo.upsert_broker(g.uid, env, account_id, vault.encrypt(secret), summary.currency, broker=broker)
+        if old and (old.get("broker"), old.get("oanda_account_id")) != (broker, account_id):
+            drop_cloud_account(old)
         bridge.call(orch_.invalidate_user(g.uid))
         audit("broker_connected", f"{broker} {env} {account_id[:7]}…")
         return jsonify({"broker": repo.get_broker(g.uid)})
@@ -348,6 +361,8 @@ def create_app(
         broker = str(body.get("broker", "oanda"))
         if broker == "ctrader":
             return put_ctrader(body)
+        if broker == "metaapi":
+            return put_metaapi(body)
         if broker != "oanda":
             return err("Unknown broker.", 422)
         env = str(body.get("env", "practice"))
@@ -430,6 +445,40 @@ def create_app(
             return jsonify({"accounts": [], "expired": True})
         return jsonify({"accounts": pending["accounts"], "expired": False})
 
+    def put_metaapi(body: dict) -> Response:
+        if metaapi is None:
+            return err("MetaTrader connections are not set up on this system yet. Ask the administrator.", 503)
+        env = str(body.get("env", "practice"))
+        platform = str(body.get("platform", "mt5"))
+        login = str(body.get("login", "")).strip()
+        password = str(body.get("password", ""))
+        server = str(body.get("server", "")).strip()
+        if env not in ("practice", "live") or platform not in ("mt4", "mt5"):
+            return err("Choose practice or live, and MT4 or MT5.", 422)
+        if not re.fullmatch(r"\d{3,12}", login):
+            return err("The MT login is the number you use to sign in to MetaTrader.", 422)
+        if not (1 <= len(password) <= 100) or not re.fullmatch(r"[\w .\-]{2,80}", server):
+            return err("Enter your MT password and the exact server name shown in MetaTrader (e.g. Broker-Demo).", 422)
+        if env == "live":
+            refused = live_gate(body)
+            if refused:
+                return refused
+        if repo.count_open_trades(g.uid):
+            return err("Close your open trades before switching to a different account.", 409)
+        try:
+            acct_id = bridge.call(metaapi.provision(f"tb-user{g.uid}-{login}", login, password, server, platform), timeout=180)
+        except Exception as e:  # noqa: BLE001 - never echo: the text could contain the password
+            app.logger.warning("MetaApi provisioning failed for user %s: %s", g.uid, type(e).__name__)
+            return err("Couldn't log in to that MetaTrader account. Check the login, password and exact server name.", 422)
+        resp = save_broker("metaapi", "MetaTrader", env, acct_id, "metaapi")
+        if resp.status_code != 200:
+            try:
+                bridge.call(metaapi.remove(acct_id), timeout=60)  # don't leave a billed account behind
+            except Exception:  # noqa: BLE001
+                pass
+        audit("metatrader_provisioned", f"{platform} {env} login {login[:3]}…")
+        return resp
+
     def put_ctrader(body: dict) -> Response:
         account_id = str(body.get("account_id", "")).strip()
         with ct_lock:
@@ -455,7 +504,9 @@ def create_app(
     def delete_broker() -> Response:
         if repo.count_open_trades(g.uid):
             return err("Flatten your open trades first, then disconnect.", 409)
+        old = repo.get_broker(g.uid)
         repo.delete_broker(g.uid)
+        drop_cloud_account(old)
         bridge.call(orch_.invalidate_user(g.uid))
         audit("broker_disconnected")
         return jsonify({"ok": True})

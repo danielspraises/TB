@@ -10,7 +10,7 @@ from brokers.base import BrokerError, BrokerInterface
 from brokers.ctrader_auth import TokenSet
 
 
-def make_broker_factory(live_armed: bool, ctrader: Any | None) -> Callable[..., BrokerInterface]:
+def make_broker_factory(live_armed: bool, ctrader: Any | None, metaapi: Any | None = None) -> Callable[..., BrokerInterface]:
     def factory(broker: str, env: str, account_id: str, secret: str, on_secret: Callable | None = None) -> BrokerInterface:
         if broker == "oanda":
             from brokers.oanda_adapter import OandaAdapter
@@ -20,6 +20,10 @@ def make_broker_factory(live_armed: bool, ctrader: Any | None) -> Callable[..., 
             if ctrader is None:
                 raise BrokerError("cTrader is not configured on this server (CTRADER_CLIENT_ID / CTRADER_CLIENT_SECRET)")
             return ctrader.make_adapter(env, account_id, secret, on_secret, live_armed=live_armed)
+        if broker == "metaapi":
+            if metaapi is None:
+                raise BrokerError("MetaApi is not configured on this server (METAAPI_TOKEN)")
+            return metaapi.make_adapter(env, account_id, live_armed=live_armed)
         raise BrokerError(f"unknown broker '{broker}'")
 
     return factory

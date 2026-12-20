@@ -1,6 +1,6 @@
 # fx-ai-agent
 
-A multi-user, autonomous Forex trading service. Brokers: **cTrader** (Open API, free, works from Nigeria) and **OANDA v20**; MetaTrader 5 via MetaApi is planned. Practice by default.
+A multi-user, autonomous Forex trading service. Brokers: **cTrader** (Open API, free, works from Nigeria) and **OANDA v20**; MetaTrader 4/5 (any MT broker) via **MetaApi**. Practice by default.
 A deterministic quant engine builds the market picture, **Claude proposes** a trade, and a **hard, non-LLM risk gate**
 decides — separately for every user's account — whether anything reaches the broker.
 
@@ -68,6 +68,16 @@ saving). **System settings** edits the caps every user is held to.
 
 Stop-loss and take-profit are stored at the broker, so open trades stay protected if this server is down. Run the server on an
 always-on Linux machine for live use.
+
+## MetaTrader 4/5 via MetaApi (optional, paid)
+
+Lets users connect an MT4/MT5 account at almost any broker, with no desktop terminal; they keep following trades in the MetaTrader phone app.
+
+1. Create a MetaApi account (it has a free trial), copy your API token into `.env` as `METAAPI_TOKEN`, and `pip install -e ".[metaapi]"`.
+2. Users choose **MetaTrader 4/5** in Settings and enter their MT login number, server name (exactly as shown in MetaTrader) and password.
+   The password is sent once to MetaApi to create a cloud account and is **not stored here**; only MetaApi's account id is kept (encrypted).
+3. **Cost lands on the MetaApi owner**: each connected MT account is a billed MetaApi account. Disconnecting a user (or a failed login) removes it; check the MetaApi dashboard for leftovers.
+4. Not verified against the real service. Check on a demo account first: candle timestamps (should be UTC), symbol names, and that stop-loss/take-profit appear on the position in the MetaTrader app.
 
 ## What lives where
 
