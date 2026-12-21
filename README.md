@@ -55,6 +55,12 @@ As superadmin: **Overview & users → Invite a user** gives you a one-time link 
 password, then connects their trading account in **Settings** (cTrader: *Connect with cTrader* sign-in; OANDA: account ID + API token; the server verifies the connection before
 saving). **System settings** edits the caps every user is held to.
 
+## Free practice market (no accounts needed)
+
+Set `DATA_BROKER=sim` in `.env`, run `python main.py`, and in Settings choose **Practice simulator**. You get simulated live prices and a
+$10,000 pretend account, with no external service and no cost. Prices are a random walk, not real market data: it tests the app, not the strategy.
+State resets when the server restarts.
+
 ## cTrader setup (superadmin, once)
 
 1. Make a cTrader ID and a **demo** account with a cTrader broker that accepts your country (any cTrader broker's "open demo" page).

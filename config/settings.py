@@ -26,7 +26,7 @@ class Settings(BaseSettings):
     app_encryption_key: SecretStr
 
     # Shared market-data feed (one OANDA account; read-only use, practice is fine)
-    data_broker: Literal["oanda", "ctrader", "metaapi"] = "oanda"
+    data_broker: Literal["oanda", "ctrader", "metaapi", "sim"] = "oanda"
     oanda_data_token: SecretStr = SecretStr("")
     oanda_data_account_id: str = ""
     oanda_data_env: Literal["practice", "live"] = "practice"

@@ -363,6 +363,8 @@ def create_app(
             return put_ctrader(body)
         if broker == "metaapi":
             return put_metaapi(body)
+        if broker == "sim":
+            return save_broker("sim", "Simulator", "practice", f"sim-{g.uid}", "sim")
         if broker != "oanda":
             return err("Unknown broker.", 422)
         env = str(body.get("env", "practice"))

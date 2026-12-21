@@ -20,6 +20,10 @@ def make_broker_factory(live_armed: bool, ctrader: Any | None, metaapi: Any | No
             if ctrader is None:
                 raise BrokerError("cTrader is not configured on this server (CTRADER_CLIENT_ID / CTRADER_CLIENT_SECRET)")
             return ctrader.make_adapter(env, account_id, secret, on_secret, live_armed=live_armed)
+        if broker == "sim":
+            from brokers.sim_broker import SimBroker
+
+            return SimBroker(account_id)
         if broker == "metaapi":
             if metaapi is None:
                 raise BrokerError("MetaApi is not configured on this server (METAAPI_TOKEN)")
@@ -54,6 +58,10 @@ class EncryptedFile:
 
 def build_market_feed(cfg: Any, vault: Any, ctrader: Any | None, token_store: EncryptedFile, live_armed: bool, metaapi: Any | None = None) -> BrokerInterface:
     """cfg needs: data_broker, oanda_data_*, ctrader_data_*. Read-only use: candles and prices only."""
+    if cfg.data_broker == "sim":
+        from brokers.sim_broker import SimBroker
+
+        return SimBroker("sim-feed")
     if cfg.data_broker == "metaapi":
         if metaapi is None:
             raise BrokerError("DATA_BROKER=metaapi needs METAAPI_TOKEN")

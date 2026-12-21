@@ -77,7 +77,7 @@ async function guarded(btn, msgEl, fn) {
 const NAV_USER = [["#/", "Dashboard"], ["#/settings", "Settings"]];
 const NAV_ADMIN = [["#/admin", "Overview & users"], ["#/admin/settings", "System settings"], ["#/admin/audit", "Audit log"]];
 const current = () => location.hash || "#/";
-const BROKER_NAMES = { oanda: "OANDA", ctrader: "cTrader", metaapi: "MetaTrader" };
+const BROKER_NAMES = { oanda: "OANDA", ctrader: "cTrader", metaapi: "MetaTrader", sim: "Practice simulator" };
 const brokerName = (b) => BROKER_NAMES[b && b.broker] || "Broker";
 
 function shell(content) {
@@ -284,8 +284,8 @@ function settingsView() {
   // broker
   const b = ME.broker;
   const bmsg = h("div", { class: "msg", role: "status" });
-  const kind = h("select", { id: "b_kind" }, h("option", { value: "ctrader" }, "cTrader (free)"), h("option", { value: "metaapi" }, "MetaTrader 4/5 (any broker)"), h("option", { value: "oanda" }, "OANDA"));
-  if (b && (b.broker === "oanda" || b.broker === "metaapi")) kind.value = b.broker;
+  const kind = h("select", { id: "b_kind" }, h("option", { value: "sim" }, "Practice simulator (free, fake prices)"), h("option", { value: "ctrader" }, "cTrader (free)"), h("option", { value: "metaapi" }, "MetaTrader 4/5 (any broker)"), h("option", { value: "oanda" }, "OANDA"));
+  if (b && ["oanda", "metaapi", "sim"].includes(b.broker)) kind.value = b.broker;
   const ctBtn = h("button", { class: "btn primary", type: "button", disabled: !ME.ctrader_available, onclick: () => guarded(ctBtn, bmsg, async () => { const r = await api("POST", "/api/me/ctrader/start", {}); location.href = r.url; }) }, b && b.broker === "ctrader" ? "Reconnect with cTrader" : "Connect with cTrader");
   const ctPanel = h("div", {},
     h("p", { class: "muted small" }, "You sign in on cTrader's own page and pick the account. We never see your cTrader password. The agent can place and close trades; it can't withdraw funds."),
@@ -329,12 +329,14 @@ function settingsView() {
     h("p", { class: "muted small" }, "Log in with your existing MT4/MT5 account (for example your Exness login). Nothing new is opened at your broker, and you can keep following trades in the MetaTrader phone app. Use the main trading password, not the read-only investor password. It is sent once to our connection provider (MetaApi) to log in and is not stored by us. Try a demo account first."),
     h("div", { class: "formgrid" }, h("div", {}, h("label", { for: "mt_plat" }, "Platform"), mtPlat), h("div", {}, h("label", { for: "mt_env" }, "Account type"), mtEnv), h("div", {}, h("label", { for: "mt_login" }, "MT login number (existing account)"), mtLogin), h("div", {}, h("label", { for: "mt_server" }, "Server name"), mtServer)),
     h("label", { for: "mt_pass" }, "MT trading password (not investor)"), mtPass, mtAckRow, h("div", { class: "row", style: "margin-top:1rem" }, mtBtn));
-  const showKind = () => { ctPanel.hidden = kind.value !== "ctrader"; mtPanel.hidden = kind.value !== "metaapi"; oandaPanel.hidden = kind.value !== "oanda"; };
+  const simBtn = h("button", { class: "btn primary", type: "button", onclick: () => guarded(simBtn, bmsg, async () => { const r = await api("PUT", "/api/me/broker", { broker: "sim" }); ME.broker = r.broker; setMsg(bmsg, "Connected.", true); setTimeout(() => route(), 700); }) }, "Use the practice simulator");
+  const simPanel = h("div", {}, h("p", { class: "muted small" }, "A free demo account with $10,000 of pretend money on simulated prices. Prices are not real market data, so use it to try the app, not to judge a strategy. It resets when the server restarts."), h("div", { class: "row" }, simBtn));
+  const showKind = () => { simPanel.hidden = kind.value !== "sim";  ctPanel.hidden = kind.value !== "ctrader"; mtPanel.hidden = kind.value !== "metaapi"; oandaPanel.hidden = kind.value !== "oanda"; };
   kind.onchange = showKind; showKind();
   const brokerCard = h("div", { class: "card" }, h("h2", {}, "Trading account"),
     b ? h("p", {}, h("span", { class: "pill " + (b.status === "ok" ? "good" : "bad") }, b.status === "ok" ? "Connected" : "Needs attention"), " ", `${brokerName(b)} · ${b.env === "live" ? "Live" : "Practice"} · ${b.oanda_account_id}${b.currency ? " · " + b.currency : ""}`) : h("p", { class: "muted" }, "Not connected. Choose where your trading account is."),
     b && b.last_error ? h("p", { class: "bad small" }, b.last_error) : null,
-    h("label", { for: "b_kind" }, b ? "Replace with" : "Broker"), kind, ctPanel, mtPanel, oandaPanel,
+    h("label", { for: "b_kind" }, b ? "Replace with" : "Broker"), kind, simPanel, ctPanel, mtPanel, oandaPanel,
     b ? h("div", { class: "row", style: "margin-top:1rem" }, h("button", { class: "btn ghost-danger", type: "button", onclick: async () => { const ok = await confirmDialog({ title: "Disconnect your account?", body: "The agent will stop trading for you. You must have no open trades.", action: "Disconnect", danger: true }); if (!ok) return; try { await api("DELETE", "/api/me/broker"); ME.broker = null; route(); } catch (e2) { setMsg(bmsg, e2.message); } } }, "Disconnect")) : null, bmsg);
 
   // telegram
