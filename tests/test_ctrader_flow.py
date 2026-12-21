@@ -261,3 +261,11 @@ def test_pending_login_expires(web, monkeypatch):
     real = w.time.time
     monkeypatch.setattr(w.time, "time", lambda: real() + 700)
     assert c.get("/api/me/ctrader/accounts").json["expired"]
+
+
+def test_cli_login_state_shows_the_code_as_plain_text(web):
+    app, *_ = web
+    r = app.test_client().get("/api/ctrader/callback?code=abc123XYZ&state=cli")
+    assert r.status_code == 200 and r.mimetype == "text/plain" and "abc123XYZ" in r.get_data(as_text=True)
+    bad = app.test_client().get("/api/ctrader/callback?code=<script>alert(1)</script>&state=cli")
+    assert "<script>" not in bad.get_data(as_text=True)

@@ -420,6 +420,10 @@ def create_app(
             return make_response("", 302, {"Location": f"/#/connect-ctrader/{flag}"})
 
         code, state = request.args.get("code", ""), request.args.get("state", "")
+        if state == "cli":  # the one-time command-line login (python main.py --ctrader-token): just show the code to copy
+            ok = bool(re.fullmatch(r"[\w.~\-]{4,512}", code))
+            text = f"Copy this code into the terminal window, then press Enter:\n\n{code}\n" if ok else "No valid code in this address. Start again from the terminal.\n"
+            return Response(text, 200, {"Content-Type": "text/plain; charset=utf-8"})
         now = time.time()
         with ct_lock:
             ct_prune(now)
