@@ -66,7 +66,14 @@ State resets when the server restarts.
 1. Make a cTrader ID and a **demo** account with a cTrader broker that accepts your country (any cTrader broker's "open demo" page).
 2. At the Spotware **Open API** site register an application: redirect URI = `PUBLIC_BASE_URL/api/ctrader/callback`
    (e.g. `http://127.0.0.1:8080/api/ctrader/callback`). Put the Client ID / Secret in `.env` (`CTRADER_CLIENT_ID`, `CTRADER_CLIENT_SECRET`). Keep the secret private.
-3. `pip install -e ".[ctrader]"` (installs Spotware's `ctrader-open-api` for the message definitions).
+3. Install Spotware's `ctrader-open-api` (we only use its message definitions). On Windows its normal install fails (it needs a C++ compiler for an
+   optional Twisted add-on), so install it without its pinned dependencies:
+   ```
+   pip install ctrader-open-api --no-deps
+   pip install twisted==24.3.0 --no-deps
+   pip install automat constantly hyperlink incremental zope.interface inputimeout requests pyOpenSSL "protobuf==3.20.3"
+   ```
+   If the last line is refused, use `protobuf==4.25.5` instead.
 4. Price feed: set `DATA_BROKER=ctrader`, run `python main.py --ctrader-token`, follow the prompts and paste the lines it prints into `.env`.
    (If you have an OANDA data account instead, leave `DATA_BROKER=oanda` and fill `OANDA_DATA_*`.)
 5. Users then press **Connect with cTrader** in Settings, sign in on cTrader's page and choose a demo or live account.

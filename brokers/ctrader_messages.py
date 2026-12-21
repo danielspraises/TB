@@ -22,12 +22,16 @@ def short_name(cls_name: str) -> str:
 
 class ProtoMessages:
     def __init__(self) -> None:
+        import os
+
+        # Spotware's generated message code is old; newer protobuf needs its pure-Python mode to read it.
+        os.environ.setdefault("PROTOCOL_BUFFERS_PYTHON_IMPLEMENTATION", "python")
         try:
             from ctrader_open_api.messages import OpenApiCommonMessages_pb2 as common
             from ctrader_open_api.messages import OpenApiMessages_pb2 as api
             from ctrader_open_api.messages import OpenApiModelMessages_pb2 as model
         except ImportError as exc:  # pragma: no cover - depends on the environment
-            raise BrokerError('the cTrader library is missing: run  pip install -e ".[ctrader]"  (or: pip install ctrader-open-api)') from exc
+            raise BrokerError('the cTrader library is missing: install it (see README, "cTrader setup", step 3)') from exc
         self._common, self._api, self._model = common, api, model
         self._registry: dict[int, type] = {}
         for module in (common, api):
