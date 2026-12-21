@@ -284,3 +284,34 @@ def test_web_validation_live_gate_and_failed_login(web):
     r = c.put("/api/me/broker", json=BODY, headers=h)
     assert r.status_code == 422 and "hunter2" not in str(r.json) and "s3cret" not in str(r.json)
     assert sdk.created and repo.get_broker(users[0])["broker"] != "metaapi"
+
+
+def test_metaapi_price_feed_and_wizard():
+    from types import SimpleNamespace as NS
+    from brokers.factory import EncryptedFile, build_market_feed
+    import main
+
+    svc = MetaApiService("tok", FakeSDK())
+    cfg = NS(data_broker="metaapi", metaapi_data_account_id="", metaapi_data_env="practice")
+    with pytest.raises(BrokerError, match="--metaapi-feed"):
+        build_market_feed(cfg, None, None, None, False, svc)
+    with pytest.raises(BrokerError, match="METAAPI_TOKEN"):
+        build_market_feed(cfg, None, None, None, False, None)
+    cfg.metaapi_data_account_id = "acc-1"
+    assert build_market_feed(cfg, None, None, None, False, svc).__class__.__name__ == "MetaApiAdapter"
+
+    out, answers = [], iter(["mt5", "51234567", "Exness-MT5Trial"])
+    settings = NS(metaapi_token=NS(get_secret_value=lambda: "tok"))
+    orig = main._metaapi_service
+    main._metaapi_service = lambda st: svc
+    try:
+        assert asyncio.run(main.metaapi_feed_wizard(settings, ask=lambda p: next(answers), ask_secret=lambda p: "pw", out=out.append)) == 0
+        text = "\n".join(out)
+        assert "DATA_BROKER=metaapi" in text and "METAAPI_DATA_ACCOUNT_ID=acc-new" in text and "pw" not in text.split("Linked")[1]
+        svc._sdk.bad_login = True
+        out.clear()
+        answers = iter(["mt5", "51234567", "Exness-MT5Trial"])
+        assert asyncio.run(main.metaapi_feed_wizard(settings, ask=lambda p: next(answers), ask_secret=lambda p: "hunter2", out=out.append)) == 1
+        assert "hunter2" not in "\n".join(out)
+    finally:
+        main._metaapi_service = orig

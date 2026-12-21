@@ -311,12 +311,12 @@ function settingsView() {
   const mtEnv = h("select", { id: "mt_env" }, h("option", { value: "practice" }, "Demo account"), ME.live_available ? h("option", { value: "live" }, "Live (real money)") : null);
   const mtPlat = h("select", { id: "mt_plat" }, h("option", { value: "mt5" }, "MetaTrader 5"), h("option", { value: "mt4" }, "MetaTrader 4"));
   const mtLogin = h("input", { type: "text", id: "mt_login", inputmode: "numeric", autocomplete: "off", placeholder: "e.g. 51234567" });
-  const mtServer = h("input", { type: "text", id: "mt_server", autocomplete: "off", spellcheck: "false", placeholder: "exactly as shown in MetaTrader, e.g. Broker-Demo" });
+  const mtServer = h("input", { type: "text", id: "mt_server", autocomplete: "off", spellcheck: "false", placeholder: "as shown at MetaTrader login, e.g. Exness-MT5Real8" });
   const mtPass = h("input", { type: "password", id: "mt_pass", autocomplete: "off" });
   const mtAck = h("input", { type: "text", id: "mt_ack", autocomplete: "off", placeholder: "YES_I_UNDERSTAND" });
   const mtAckRow = h("div", { hidden: true }, h("label", { for: "mt_ack" }, "Live trading uses real money. Type YES_I_UNDERSTAND to confirm"), mtAck);
   mtEnv.onchange = () => { mtAckRow.hidden = mtEnv.value !== "live"; };
-  const mtBtn = h("button", { class: "btn primary", type: "submit" }, "Connect MetaTrader");
+  const mtBtn = h("button", { class: "btn primary", type: "submit" }, "Log in to MetaTrader account");
   const mtPanel = h("form", { onsubmit: async (e) => {
     e.preventDefault();
     await guarded(mtBtn, bmsg, async () => {
@@ -326,9 +326,9 @@ function settingsView() {
     });
   } },
     ME.metaapi_available ? null : h("p", { class: "warn small" }, "MetaTrader isn't set up on this system yet. Ask the administrator."),
-    h("p", { class: "muted small" }, "Works with any MT4/MT5 broker, and you can keep following your trades in the MetaTrader phone app. Your MT password is sent once to our connection provider (MetaApi) to log in and is not stored by us. Use a demo account first."),
-    h("div", { class: "formgrid" }, h("div", {}, h("label", { for: "mt_plat" }, "Platform"), mtPlat), h("div", {}, h("label", { for: "mt_env" }, "Account type"), mtEnv), h("div", {}, h("label", { for: "mt_login" }, "MT login number"), mtLogin), h("div", {}, h("label", { for: "mt_server" }, "Server name"), mtServer)),
-    h("label", { for: "mt_pass" }, "MT password"), mtPass, mtAckRow, h("div", { class: "row", style: "margin-top:1rem" }, mtBtn));
+    h("p", { class: "muted small" }, "Log in with your existing MT4/MT5 account (for example your Exness login). Nothing new is opened at your broker, and you can keep following trades in the MetaTrader phone app. Use the main trading password, not the read-only investor password. It is sent once to our connection provider (MetaApi) to log in and is not stored by us. Try a demo account first."),
+    h("div", { class: "formgrid" }, h("div", {}, h("label", { for: "mt_plat" }, "Platform"), mtPlat), h("div", {}, h("label", { for: "mt_env" }, "Account type"), mtEnv), h("div", {}, h("label", { for: "mt_login" }, "MT login number (existing account)"), mtLogin), h("div", {}, h("label", { for: "mt_server" }, "Server name"), mtServer)),
+    h("label", { for: "mt_pass" }, "MT trading password (not investor)"), mtPass, mtAckRow, h("div", { class: "row", style: "margin-top:1rem" }, mtBtn));
   const showKind = () => { ctPanel.hidden = kind.value !== "ctrader"; mtPanel.hidden = kind.value !== "metaapi"; oandaPanel.hidden = kind.value !== "oanda"; };
   kind.onchange = showKind; showKind();
   const brokerCard = h("div", { class: "card" }, h("h2", {}, "Trading account"),

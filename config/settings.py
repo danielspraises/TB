@@ -26,7 +26,7 @@ class Settings(BaseSettings):
     app_encryption_key: SecretStr
 
     # Shared market-data feed (one OANDA account; read-only use, practice is fine)
-    data_broker: Literal["oanda", "ctrader"] = "oanda"
+    data_broker: Literal["oanda", "ctrader", "metaapi"] = "oanda"
     oanda_data_token: SecretStr = SecretStr("")
     oanda_data_account_id: str = ""
     oanda_data_env: Literal["practice", "live"] = "practice"
@@ -36,6 +36,9 @@ class Settings(BaseSettings):
     ctrader_client_secret: SecretStr = SecretStr("")
     # MetaApi (cloud MT4/MT5). One token serves every user's MT account; accounts are billed to the MetaApi owner.
     metaapi_token: SecretStr = SecretStr("")
+    # price feed when DATA_BROKER=metaapi (create with:  python main.py --metaapi-feed)
+    metaapi_data_account_id: str = ""
+    metaapi_data_env: Literal["practice", "live"] = "practice"
     # data feed login when DATA_BROKER=ctrader (create with:  python main.py --ctrader-token)
     ctrader_data_access_token: SecretStr = SecretStr("")
     ctrader_data_refresh_token: SecretStr = SecretStr("")

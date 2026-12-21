@@ -4,6 +4,7 @@
     python main.py --generate-key           print a new APP_ENCRYPTION_KEY and exit
     python main.py --create-superadmin EMAIL  create/promote the first superadmin (prompts for a password)
     python main.py --reset-kill             clear the SYSTEM kill-switch (manual action) and exit
+    python main.py --metaapi-feed           link a MetaTrader demo login that supplies prices (DATA_BROKER=metaapi)
     python main.py --ctrader-token          log in to cTrader once to create the shared market-data feed login
 
 Analysis runs once per pair for all users; every user's order passes through that user's own hard
@@ -65,6 +66,7 @@ def _feed_config(settings) -> SimpleNamespace:
     return SimpleNamespace(
         data_broker=settings.data_broker, oanda_data_token=settings.oanda_data_token.get_secret_value(), oanda_data_account_id=settings.oanda_data_account_id, oanda_data_env=settings.oanda_data_env,
         ctrader_data_access_token=settings.ctrader_data_access_token.get_secret_value(), ctrader_data_refresh_token=settings.ctrader_data_refresh_token.get_secret_value(),
+        metaapi_data_account_id=settings.metaapi_data_account_id, metaapi_data_env=settings.metaapi_data_env,
         ctrader_data_account_id=settings.ctrader_data_account_id, ctrader_data_env=settings.ctrader_data_env)
 
 
@@ -81,6 +83,30 @@ def parse_auth_code(text: str) -> str:
         q = parse_qs(urlparse(text).query)
         return (q.get("code") or [""])[0]
     return text
+
+
+async def metaapi_feed_wizard(settings, ask=input, ask_secret=None, out=print) -> int:
+    """One-time link of an existing MT4/MT5 login (a demo account is fine) as the shared price feed."""
+    import getpass
+
+    svc = _metaapi_service(settings)
+    if svc is None:
+        out("Set METAAPI_TOKEN in .env first (see README, 'MetaTrader 4/5 via MetaApi').")
+        return 1
+    ask_secret = ask_secret or getpass.getpass
+    out("Use an existing MT4/MT5 DEMO login (for example an Exness demo). Its password is sent once to MetaApi and is not saved here.")
+    platform = (ask("Platform (mt5 or mt4) [mt5]: ").strip().lower() or "mt5")
+    login = ask("MT login number: ").strip()
+    server = ask("Server name exactly as shown in MetaTrader (e.g. Exness-MT5Trial): ").strip()
+    password = ask_secret("MT password (hidden): ")
+    try:
+        account_id = await svc.provision("tb-price-feed", login, password, server, platform)
+    except Exception as exc:  # noqa: BLE001
+        out(f"Could not link that login: {exc}")
+        return 1
+    out("\nLinked. Put these lines in .env:\n")
+    out(f"DATA_BROKER=metaapi\nMETAAPI_DATA_ACCOUNT_ID={account_id}\nMETAAPI_DATA_ENV=practice")
+    return 0
 
 
 async def ctrader_token_wizard(settings, ask=input, out=print) -> int:
@@ -134,7 +160,7 @@ async def run(settings) -> int:
     log.info("AI mode: %s (Anthropic key %s)", repo.get_system_settings().ai_mode, "set" if claude.key_configured else "not set")
     live_armed = settings.live_armed
     ctrader = _ctrader_service(settings)
-    market = build_market_feed(_feed_config(settings), vault, ctrader, EncryptedFile(_feed_token_path(settings), vault), live_armed)
+    market = build_market_feed(_feed_config(settings), vault, ctrader, EncryptedFile(_feed_token_path(settings), vault), live_armed, _metaapi_service(settings))
     metaapi = _metaapi_service(settings)
     broker_factory = make_broker_factory(live_armed, ctrader, metaapi)
 
@@ -196,6 +222,7 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--create-superadmin", metavar="EMAIL")
     ap.add_argument("--reset-kill", action="store_true")
     ap.add_argument("--ctrader-token", action="store_true")
+    ap.add_argument("--metaapi-feed", action="store_true")
     args = ap.parse_args(argv)
 
     if args.generate_key:
@@ -219,6 +246,9 @@ def main(argv: list[str] | None = None) -> int:
             print(e, file=sys.stderr)
             return 1
         return 0
+
+    if args.metaapi_feed:
+        return asyncio.run(metaapi_feed_wizard(settings))
 
     if args.ctrader_token:
         return asyncio.run(ctrader_token_wizard(settings))

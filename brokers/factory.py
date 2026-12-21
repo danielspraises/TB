@@ -52,8 +52,14 @@ class EncryptedFile:
         tmp.replace(self.path)
 
 
-def build_market_feed(cfg: Any, vault: Any, ctrader: Any | None, token_store: EncryptedFile, live_armed: bool) -> BrokerInterface:
+def build_market_feed(cfg: Any, vault: Any, ctrader: Any | None, token_store: EncryptedFile, live_armed: bool, metaapi: Any | None = None) -> BrokerInterface:
     """cfg needs: data_broker, oanda_data_*, ctrader_data_*. Read-only use: candles and prices only."""
+    if cfg.data_broker == "metaapi":
+        if metaapi is None:
+            raise BrokerError("DATA_BROKER=metaapi needs METAAPI_TOKEN")
+        if not cfg.metaapi_data_account_id:
+            raise BrokerError("No MetaTrader price-feed account yet. Run:  python main.py --metaapi-feed")
+        return metaapi.make_adapter(cfg.metaapi_data_env, cfg.metaapi_data_account_id, live_armed=live_armed)
     if cfg.data_broker == "ctrader":
         if ctrader is None:
             raise BrokerError("DATA_BROKER=ctrader needs CTRADER_CLIENT_ID and CTRADER_CLIENT_SECRET")
